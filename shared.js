@@ -388,7 +388,7 @@ export function suggestBuyers(name, buyers, max = 5) {
 // Day per truck: leave Fall River at `start` after loading the FR invoices, drive to Lakeville and load the LV ones
 // (only if the truck has any), deliver, drive back to Fall River by `backBy`. Drive time = straight miles × road × mph.
 export const PLAN_DEFAULTS = { start: "06:00", backBy: "16:00", frBase: 15, frPerCase: 0.25, lvLoad: 15, stopBase: 10, stopPerCase: 0.3,
-  stopMin: 15, stopMax: 60, mph: 35, road: 1.3, defCases: 20, lv: { name: "Lakeville", lat: 41.8457, lng: -70.9495 } };
+  stopMin: 15, stopMax: 60, mph: 35, road: 1.3, roadX: 1.15, defCases: 20, lv: { name: "Lakeville", lat: 41.8457, lng: -70.9495 } };
 export const planCfg = c => ({ ...PLAN_DEFAULTS, ...(c || {}), lv: (c && c.lv && typeof c.lv.lat === "number") ? c.lv : PLAN_DEFAULTS.lv });
 export const hhmm = t => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(t || "")); return m ? +m[1] * 60 + +m[2] : null; };
 export const clockOf = m => { m = Math.round(m); return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`; };
@@ -397,9 +397,51 @@ export function geoMiles(a, b) {
   const q = Math.sin(dLat / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(dLng / 2) ** 2;
   return 3958.8 * 2 * Math.asin(Math.sqrt(q));
 }
+// ---- Real road drive times: free OSRM demo server (router.project-osrm.org), car times × roadX for a loaded van.
+// Kept in memory and in this browser (localStorage "hs-road"). Without them (offline, server down): straight miles × road ÷ mph.
+const ROAD = new Map(); let roadReady = false;
+const pk = p => (+p.lat).toFixed(4) + "," + (+p.lng).toFixed(4);
+const okPt = p => p && typeof p.lat === "number" && typeof p.lng === "number";
+function roadInit() { if (roadReady) return; roadReady = true; try { const o = JSON.parse(localStorage.getItem("hs-road") || "{}"); for (const k in o) ROAD.set(k, o[k]); } catch (e) {} }
+function roadSave() { try { const e = [...ROAD.entries()].slice(-30000); localStorage.setItem("hs-road", JSON.stringify(Object.fromEntries(e))); } catch (e) {} }
+const roadGet = (a, b) => { roadInit(); return okPt(a) && okPt(b) ? ROAD.get(pk(a) + ">" + pk(b)) : null; };   // [minutes, miles]
+export const roadMin = (a, b) => { if (pk(a) === pk(b)) return 0; const v = roadGet(a, b); return v ? v[0] : null; };
+export const roadMi = (a, b) => { if (pk(a) === pk(b)) return 0; const v = roadGet(a, b); return v ? v[1] : null; };
+const uniqPts = pts => { const m = new Map(); for (const p of pts) if (okPt(p)) m.set(pk(p), p); return [...m.values()]; };
+export const roadMissing = pts => { const P = uniqPts(pts); return P.some(a => P.some(b => a !== b && roadMin(a, b) == null)); };
+// Fetches every missing pair among pts (50 × 50 per request, 1 request a second). Resolves true when all pairs are known.
+export async function loadRoadTimes(pts) {
+  const P = uniqPts(pts), N = 50; roadInit();
+  if (P.length < 2) return true;
+  let first = true;
+  for (let i = 0; i < P.length; i += N) for (let j = 0; j < P.length; j += N) {
+    const A = P.slice(i, i + N), B = P.slice(j, j + N);
+    if (!A.some(a => B.some(b => a !== b && roadMin(a, b) == null))) continue;
+    if (!first) await new Promise(r => setTimeout(r, 1100)); first = false;
+    const all = [...A, ...B], url = "https://router.project-osrm.org/table/v1/driving/" + all.map(p => `${(+p.lng).toFixed(5)},${(+p.lat).toFixed(5)}`).join(";")
+      + "?sources=" + A.map((_, k) => k).join(";") + "&destinations=" + B.map((_, k) => A.length + k).join(";") + "&annotations=duration,distance";
+    const r = await fetch(url); if (!r.ok) throw new Error("road times " + r.status);
+    const j2 = await r.json(); if (j2.code !== "Ok") throw new Error("road times " + j2.code);
+    A.forEach((a, x) => B.forEach((b, y) => { const d = j2.durations[x][y], m = j2.distances ? j2.distances[x][y] : null;
+      if (d != null) ROAD.set(pk(a) + ">" + pk(b), [Math.round(d / 6) / 10, m != null ? Math.round(m / 160.934) / 10 : null]); }));
+  }
+  roadSave();
+  return !roadMissing(P);
+}
+// Turn-by-turn for one leg list [start, ...stops, end] (OSRM /route with steps). Used by the route sheet.
+export async function roadRoute(pts) {
+  const P = pts.filter(okPt); if (P.length < 2) return null;
+  const url = "https://router.project-osrm.org/route/v1/driving/" + P.map(p => `${(+p.lng).toFixed(5)},${(+p.lat).toFixed(5)}`).join(";") + "?overview=full&geometries=geojson&steps=true";
+  const r = await fetch(url); if (!r.ok) throw new Error("directions " + r.status);
+  const j = await r.json(); if (j.code !== "Ok" || !j.routes || !j.routes[0]) throw new Error("directions " + j.code);
+  return j.routes[0];
+}
+
 // stops: [{ lat, lng, cases, origin: "FR"|"LV", winFrom, winTo }] in delivery order. Times are minutes after midnight.
+// road: true when every leg used real road times.
 export function routeTimes(stops, start, cfg) {
-  const c = planCfg(cfg), drive = (a, b) => (geoMiles(a, b) * c.road / c.mph) * 60, cs = s => (s.cases == null || s.cases === "" ? c.defCases : +s.cases);
+  let road = true;
+  const c = planCfg(cfg), drive = (a, b) => { const m = roadMin(a, b); if (m != null) return m * c.roadX; road = false; return (geoMiles(a, b) * c.road / c.mph) * 60; }, cs = s => (s.cases == null || s.cases === "" ? c.defCases : +s.cases);
   const fr = stops.filter(s => s.origin !== "LV"), lv = stops.filter(s => s.origin === "LV");
   let t = hhmm(c.start) ?? 360, pos = start; const late = [], eta = [], wait = [];
   t += fr.length ? c.frBase + c.frPerCase * fr.reduce((n, s) => n + cs(s), 0) : 0;
@@ -413,7 +455,7 @@ export function routeTimes(stops, start, cfg) {
     t += Math.min(c.stopMax, Math.max(c.stopMin, c.stopBase + c.stopPerCase * cs(s))); pos = s;
   }
   const back = stops.length ? t + drive(pos, start) : hhmm(c.start) ?? 360, backBy = hhmm(c.backBy) ?? 1440;
-  return { eta, late, wait, leaveFR, lvAt, leaveLV: lv.length ? lvAt + c.lvLoad : null, back, over: back > backBy, ok: !late.some(Boolean) && back <= backBy };
+  return { eta, late, wait, leaveFR, lvAt, leaveLV: lv.length ? lvAt + c.lvLoad : null, back, over: back > backBy, ok: !late.some(Boolean) && back <= backBy, road };
 }
 // Puts stops on days and trucks. routes: [{ day, truck, crew: [names], stops: [fixed stops, in order] }].
 // pool: [{ id, lat, lng, cases, origin, winFrom, winTo, recvDays, noDrivers, day? (only that day) }]. Cheapest insertion, then 2-opt per route.

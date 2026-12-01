@@ -77,7 +77,7 @@ pre.raw{white-space:pre-wrap;font-size:12px;max-height:240px;overflow:auto;backg
 <main id="app"><div class="empty">Loading…</div></main>
 <dialog id="dlg"></dialog>
 <script type="module">
-import { h, swap, uid, friendlyError, ORIGINS, buyerKey, fmtDate, DAY_SHORT, fmtWindow, recvDaysText, receivesOn, personKey, sheetGrid, parseSheet, normName, suggestBuyers, plannedTruck, fmtClock, routeTimes, planRoutes, planCfg, PLAN_DEFAULTS, hhmm, clockOf } from "./shared.js";
+import { h, swap, uid, friendlyError, ORIGINS, buyerKey, fmtDate, DAY_SHORT, fmtWindow, recvDaysText, receivesOn, personKey, sheetGrid, parseSheet, normName, suggestBuyers, plannedTruck, loadRoadTimes, roadMissing, roadMin, roadRoute, fmtClock, routeTimes, planRoutes, planCfg, PLAN_DEFAULTS, hhmm, clockOf } from "./shared.js";
 import { createStore } from "./store.js";
 import * as P from "./manifest-parser.js";
 
@@ -299,13 +299,15 @@ function saveOrder(arr) { return Promise.all(arr.map((s, k) => (s.order === k ? 
 async function suggest() {
   if (!hasLL(R.start)) { editStart(); return; }
   const list = currentList(), here = list.filter(s => hasLL(buyerOf(s))), missing = list.filter(s => !hasLL(buyerOf(s)));
+  const pts = [R.start, ...here.map(buyerOf)];
+  if (roadMissing(pts)) { flash("Getting road drive times…"); await loadRoadTimes(pts).catch(() => {}); }
   const order = bestOrder(R.start, here.map(buyerOf), R.loop);
   await saveOrder([...order.map(k => here[k]), ...missing]);
-  flash(missing.length ? `Stops ordered. ${missing.length} without a map location went to the end.` : "Stops ordered by distance.");
+  flash(missing.length ? `Stops ordered. ${missing.length} without a map location went to the end.` : "Stops ordered by drive time.");
 }
-// Shortest loop by straight-line distance: nearest stop first, then 2-opt swaps until nothing improves. Fine for a day's stops.
+// Shortest loop by drive minutes (road times when loaded, else straight-line miles at 35 mph × 1.3): nearest stop first, then 2-opt.
 function bestOrder(start, pts, loop) {
-  const all = [start, ...pts], D = all.map(a => all.map(b => miles(a, b)));
+  const all = [start, ...pts], D = all.map(a => all.map(b => roadMin(a, b) ?? miles(a, b) * 1.3 / 35 * 60));
   const left = new Set(pts.map((_, i) => i + 1)), tour = [0];
   let cur = 0;
   while (left.size) { let best = null, bd = Infinity; for (const k of left) if (D[cur][k] < bd) { bd = D[cur][k]; best = k; } tour.push(best); left.delete(best); cur = best; }
@@ -691,14 +693,23 @@ const planStop = s => { const b = buyerOf(s); return { id: s.id, lat: b.lat, lng
 const truckCodes = () => [...new Set([...R.trucks, ...R.stops.map(s => s.truck)].filter(Boolean).filter(plannedTruck))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 const crewOf = (day, truck) => { const c = [...new Set(truckStops(day, truck).flatMap(s => s.crew || []))]; return c.length ? c : (R.truckCrew[truck] || []); };
 const tclock = m => fmtClock(clockOf(m));
+// Road times load in the background the first time a day is shown, then the board redraws (once per set of stops).
+const roadTried = new Set();
+function wantRoad(pts) {
+  const key = pts.filter(hasLL).map(p => p.lat.toFixed(4) + p.lng.toFixed(4)).sort().join("|");
+  if (roadTried.has(key) || !roadMissing(pts)) return;
+  roadTried.add(key);
+  loadRoadTimes(pts).then(ok => { if (ok) render(); }).catch(e => console.warn("road times:", e.message || e));
+}
 function dayTimes(list) {
   const here = list.filter(s => hasLL(buyerOf(s)));
   if (!hasLL(R.start) || !here.length) return null;
+  wantRoad([R.start, ...(here.some(s => s.origin === "LV") ? [planCfg(R.start.plan).lv] : []), ...here.map(buyerOf)]);
   return { ...routeTimes(here.map(planStop), R.start, R.start.plan), ids: here.map(s => s.id) };
 }
 function timesLine(T) {
   return [`Leave ${R.start.name} ~${tclock(T.leaveFR)}`, T.lvAt != null ? `Lakeville ~${tclock(T.lvAt)}–${tclock(T.leaveLV)}` : "", `back ~${tclock(T.back)}`].filter(Boolean).join(" · ")
-    + (T.over ? ` (after ${fmtClock(planCfg(R.start.plan).backBy)})` : "") + ". Rough times: straight-line miles, so check Google Maps.";
+    + (T.over ? ` (after ${fmtClock(planCfg(R.start.plan).backBy)})` : "") + (T.road ? ". Road drive times (OSRM), plus 15% for the van." : ". Rough times: straight-line miles (road times not loaded yet), so check Google Maps.");
 }
 function openPlan(onlyDay) {
   if (!hasLL(R.start)) { editStart(); return; }
@@ -748,6 +759,12 @@ function openPlan(onlyDay) {
     for (const d of days) dayStops(d).filter(s => !sent(s) && !inRoute.has(s.id) && (replan || !s.truck)).forEach(s => pool.push({ ...planStop(s), day: d }));
     if (!routes.length) { msg.textContent = "Tick at least one truck on a day."; return; }
     if (!pool.length && !replan) { msg.textContent = "Nothing to plan: no Unscheduled cards (or cards without a truck) for these days."; return; }
+    const pts = [R.start, cfg.lv, ...routes.flatMap(r => r.stops), ...pool];
+    if (roadMissing(pts)) {
+      msg.textContent = "Getting road drive times…";
+      try { await Promise.race([loadRoadTimes(pts), new Promise((_, no) => setTimeout(() => no(new Error("timeout")), 25000))]); msg.textContent = ""; }
+      catch (e) { msg.textContent = "Couldn't get road drive times, so this plan uses straight-line miles."; }
+    }
     result = planRoutes(routes, pool, R.start, cfg);
     showResult();
   }

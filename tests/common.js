@@ -5,6 +5,7 @@ exports.wire=async (ctx, log)=>{
     const u=r.request().url();
     if(u.includes('leaflet.js')) return r.fulfill({body:fs.readFileSync(__dirname+'/leaflet-stub.js','utf8'),contentType:'text/javascript'});
     if(u.includes('leaflet.css')) return r.fulfill({body:'',contentType:'text/css'});
+    const o=require('./osrm-stub')(u); if(o) return r.fulfill({body:JSON.stringify(o),contentType:'application/json'});
     log.push('BLOCKED '+u.slice(0,90)); return r.abort();
   });
 };

@@ -44,7 +44,7 @@ Repo is public: no passwords, driver names or employee IDs here.
 - Not testable here; syntax-checked only. Goal: a tag through plastic in 1–2 s. Brandon timed v31 at ~3 s or more, depending on angle and focus; the Pickup Board scanner (visual-shopping-list `app.js`, plain `det.detect(video)` at 720p, 4 retail formats) felt much faster, so v35 borrows that. If still slow, next ideas: 720p instead of 1080p for the untouched frames, drop Code 39, skip the contrast pass on phones where `bcs-favor` is full.
 
 ## Publishing
-- Edit, bump `VERSION` in `sw.js` (now `manifest-check-v42`), push. Rule changes also go in the Firebase console.
+- Edit, bump `VERSION` in `sw.js` (now `manifest-check-v43`), push. Rule changes also go in the Firebase console.
 - Demo mode: apiKey starting with "PASTE" in `shared.js`.
 - Claude can't type passwords or create accounts.
 
@@ -55,7 +55,7 @@ Repo is public: no passwords, driver names or employee IDs here.
 - Dec 1 (v36): `tests/p_prefs.js` passed: chips, editor save, wrong-day chip, review line + Mon warning, run carries only driver-facing prefs, phone banner + call button, no console errors. Barred-driver warning checked in node only (CSV uploads have no crew). `b_flow.js` times out on v35 too: its hard-coded 2026-10-27 no longer matches the demo plan (seeded on this week's Tuesday); fix the test dates.
 
 ## Done Dec 1 (v39)
-- `bash tests/run.sh` runs every demo test (makes `/tmp/hs-copy`, serves it with `tests/serve.js`, PASS/FAIL, logs in `/tmp/hs-logs`). All 13 pass (v42). b_flow now uses this week's Tuesday.
+- `bash tests/run.sh` runs every demo test (makes `/tmp/hs-copy`, serves it with `tests/serve.js`, PASS/FAIL, logs in `/tmp/hs-logs`). All 13 pass (v43). Tests fake OSRM with `tests/osrm-stub.js` (wired in common.js and p_plan.js). b_flow now uses this week's Tuesday.
 - Scanner A/B: open the app once with `?scan=fast` (remembered; `?scan=normal` turns it off): untouched frames go to the reader at 720p, camera stays 1080p. Title shows ⚡ when on. Default unchanged.
 - Route Board invoice review: "Copy text" button on "Text read from the file".
 - **Add from sheet failed at work** (Brandon: "attempted to read and failed", details unknown). v39 now shows the error, puts the pasted text in the box when nothing is read, and has "Copy paste for Claude" (text + HTML). Waiting on that paste to fix the parser.
@@ -82,11 +82,10 @@ Repo is public: no passwords, driver names or employee IDs here.
 - Sheet paste store matching (v41): exact `name` or `apexName`; otherwise the review asks **"Did you mean <store (town)>?"** (`suggestBuyers` in shared.js: shared words in name/apexName/town, partial word starts) with Yes / another store / "No, it's a new store". Add is blocked until each is answered. No more silent new stores. Test: `tests/s_didyoumean.js`.
 - "Refresh from Apex" button: Brandon asked why; explained (re-pull new stores / changed hours). Not built unless he wants it.
 
-## Next build (Brandon asked Dec 1): route sheet with map + directions
-Ideas agreed in chat; build in this order (all free):
-1. **Real road times:** OSRM public server (router.project-osrm.org `/route/v1/driving/` and `/table/`) for drive times and turn-by-turn; fall back to straight-line × 1.3 when offline. Use it in Plan routes and the day view ETAs.
-2. **Route sheet per truck-day** (Day view button "Route sheet"): printable page (Save as PDF from the print dialog) with the map and line, ordered stops with ETA, window, call-ahead, phone, driver note, and the turn-by-turn steps between stops.
-3. **Downloads:** GPX (and KML) of the stops + road line for nav apps; Google Maps links already exist (9 stops per link).
+## Route sheet build (Brandon asked Dec 1, all free)
+1. **Done v43: real road times.** shared.js `loadRoadTimes(pts)` (OSRM public `/table`, 50×50 per request, 1/s, cached in memory + localStorage `hs-road`), `roadMin`/`roadMi`, `roadMissing`. `routeTimes` uses road minutes × `roadX` (1.15, in PLAN_DEFAULTS) per leg, else straight × 1.3 at 35 mph; returns `road: true` when every leg was real. Day view loads them in the background (`wantRoad`, once per stop set) and redraws; the times line says "Road drive times (OSRM)" or "Rough times". Plan routes fetches first ("Getting road drive times…", 25 s timeout, falls back). Suggest stop order uses drive minutes. **Not checked against the real server** (workspace can't reach it): Brandon should open a day on the Route Board and see the line switch to "Road drive times"; if it stays "Rough times", check the console for "road times:".
+2. **Next: Route sheet per truck-day** (Day view button "Route sheet"): printable page (Save as PDF) with the map and road line, ordered stops with ETA, window, call-ahead, phone, driver note, and turn-by-turn between stops. `roadRoute(pts)` in shared.js already returns the OSRM route (geojson line, legs with steps); the stub fakes it too.
+3. Downloads: GPX (and KML) of the stops + road line. Google Maps links already exist.
 4. Optional: the same sheet on the driver's phone run screen.
 
 ## Then, with Brandon, in order

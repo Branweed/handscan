@@ -10,7 +10,7 @@ await ctx.route(u=>u.href.startsWith(BASE),r=>{const f=path.join(ROOT,new URL(r.
   if(!fs.existsSync(f))return r.fulfill({status:404,body:''});let body=fs.readFileSync(f);
   if(f.endsWith('shared.js'))body=body.toString().replace(/apiKey: "[^"]*"/,'apiKey: "PASTE"');
   r.fulfill({body,contentType:f.endsWith('.js')?'text/javascript':f.endsWith('.css')?'text/css':'text/html'});});
-await ctx.route(u=>!u.href.startsWith(BASE),r=>{const u=r.request().url();if(u.includes('leaflet.js'))return r.fulfill({body:fs.readFileSync(__dirname+'/leaflet-stub.js','utf8'),contentType:'text/javascript'});if(u.includes('leaflet.css'))return r.fulfill({body:'',contentType:'text/css'});log.push('BLOCKED '+u.slice(0,90));r.abort();});
+await ctx.route(u=>!u.href.startsWith(BASE),r=>{const u=r.request().url();if(u.includes('leaflet.js'))return r.fulfill({body:fs.readFileSync(__dirname+'/leaflet-stub.js','utf8'),contentType:'text/javascript'});if(u.includes('leaflet.css'))return r.fulfill({body:'',contentType:'text/css'});const o=require('./osrm-stub')(u);if(o)return r.fulfill({body:JSON.stringify(o),contentType:'application/json'});log.push('BLOCKED '+u.slice(0,90));r.abort();});
 const r=await ctx.newPage();C.watch(r,'routes',log);
 await r.goto(BASE+'admin.html');await r.waitForTimeout(1200);await r.goto(BASE+'routes.html');await r.waitForTimeout(1500);
 await r.click('button:has-text("Add from sheet")');
