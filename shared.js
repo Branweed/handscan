@@ -426,3 +426,65 @@ export function planRoutes(routes, pool, start, cfg) {
   }
   return { routes: R, unplaced };
 }
+
+// ---- Apex "Receiving" notes -> store preferences (best effort; only fills empty fields, marked prefSrc "apex") ----
+// Reads free text like "📅Receiving Window: Tues thru Thurs 9am - 3pm ... Call Security 15 minutes before arrival".
+const DAYW = [["sun", 0], ["mon", 1], ["tue", 2], ["wed", 3], ["thu", 4], ["fri", 5], ["sat", 6]];
+function dayOf(w) {
+  w = w.toLowerCase().replace(/\./g, "");
+  if (/^(m|mo)$/.test(w)) return 1; if (/^(tu|t)$/.test(w)) return 2; if (/^w$/.test(w)) return 3; if (/^(th|r)$/.test(w)) return 4; if (/^f$/.test(w)) return 5;
+  for (const [k, n] of DAYW) if (w.startsWith(k)) return n;
+  return null;
+}
+const DAYTOK = "(?:mon(?:day)?s?|tue(?:s(?:day)?)?s?|wed(?:nesday)?s?|thu(?:r(?:s(?:day)?)?)?s?|fri(?:day)?s?|sat(?:urday)?s?|sun(?:day)?s?|m|tu|w|th|f)\\.?";
+function parseDays(t) {
+  const no = new Set();
+  for (const m of t.matchAll(new RegExp(`\\b(?:no|not on|avoid(?:s)?(?: deliveries on)?|closed(?: on)?)\\s+(${DAYTOK})\\b`, "gi"))) { const d = dayOf(m[1]); if (d != null) no.add(d); }
+  const R = new RegExp(`\\b(${DAYTOK})\\s*(?:-|–|—|thru|through|to)\\s*(${DAYTOK})\\b`, "i");
+  let m = t.match(R), days = null;
+  if (m && !/^(m|tu|w|th|f)$/i.test(m[1] + "") || (m && /^(m|tu|w|th|f)$/i.test(m[1]) && /^(m|tu|w|th|f)\.?$/i.test(m[2]))) {
+    const a = dayOf(m[1]), b = dayOf(m[2]);
+    if (a != null && b != null && a <= b) { days = []; for (let d = a; d <= b; d++) days.push(d); }
+  }
+  if (!days) {   // a list of full day names: "Mondays and Wednesdays", "Wednesday or Thursday", "Mon - Wed + FRI"
+    const L = [...t.matchAll(/\b(mon|tues?|wednes|thurs?|fri|satur|sun)(?:day)?s?\b/gi)].map(x => dayOf(x[1])).filter(d => d != null && !no.has(d));
+    if (L.length >= 1 && /day/i.test(t)) days = [...new Set(L)].sort();
+  } else {
+    for (const x of t.matchAll(/\+\s*(mon|tue|wed|thu|fri|sat|sun)[a-z]*/gi)) { const d = dayOf(x[1]); if (d != null && !days.includes(d)) days.push(d); }
+  }
+  if (days) days = days.filter(d => !no.has(d)).sort();
+  return days && days.length && days.length < 7 ? days : null;
+}
+const hm = (h, m, ap, other) => {
+  h = +h; m = +(m || 0); ap = (ap || "").toLowerCase();
+  if (!ap) ap = other && h > +other.h && other.ap === "pm" && h < 12 ? "am" : h === 12 || h <= 6 ? "pm" : "am";
+  if (ap === "pm" && h < 12) h += 12; if (ap === "am" && h === 12) h = 0;
+  return h >= 5 && h <= 21 && m < 60 ? String(h).padStart(2, "0") + ":" + String(m).padStart(2, "0") : null;
+};
+function parseTimes(t) {
+  const T = "(\\d{1,2})(?::?(\\d{2}))?\\s*(am|pm|a\\.m\\.|p\\.m\\.|a(?![a-z])|p(?![a-z]))?";
+  const R = new RegExp(`(?<![\\d/$.])${T}\\s*(?:-|–|—|to|until|till)\\s*${T}(?![\\d/%])`, "gi");
+  for (const m of t.matchAll(R)) {
+    const a = { h: m[1], m: m[2], ap: (m[3] || "").replace(/\./g, "").replace(/^(a|p)$/, "$1m") }, b = { h: m[4], m: m[5], ap: (m[6] || "").replace(/\./g, "").replace(/^(a|p)$/, "$1m") };
+    if (!a.ap && !b.ap && !/hour|window|time|receiv|deliver|intake|between|prefer|any ?day|\b(mon|tue|wed|thu|fri)[a-z]*\b[\s:]*$/i.test(t.slice(Math.max(0, m.index - 60), m.index))) continue;
+    if (a.m && a.m.length === 2 && !m[0].includes(":") && +a.h > 12) continue;   // phone numbers etc.
+    let to = hm(b.h, b.m, b.ap), from = hm(a.h, a.m, a.ap, { h: b.h, ap: b.ap || (to && +to.slice(0, 2) >= 12 ? "pm" : "am") });
+    if (from && to && to < from && !b.ap) to = hm(+b.h + 12 > 21 ? b.h : b.h, b.m, "pm");
+    if (from && to && to > from) return { winFrom: from, winTo: to };
+  }
+  const af = t.match(/\bafter\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/i);
+  if (af && /hour|window|receiv|deliver/i.test(t)) { const f = hm(af[1], af[2], af[3]); if (f) return { winFrom: f, winTo: "" }; }
+  const bf = t.match(/\b(?:before|by|cut ?off(?: time)?(?: =|:)?)\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm|noon)\b/i);
+  if (bf && /receiv|deliver/i.test(t)) { const to = /noon/i.test(bf[3]) ? "12:00" : hm(bf[1], bf[2], bf[3]); if (to) return { winFrom: "", winTo: to }; }
+  if (/before noon/i.test(t)) return { winFrom: "", winTo: "12:00" };
+  return null;
+}
+export function parseRecv(text) {
+  const t = String(text || "").replace(/\s+/g, " ");
+  const out = {};
+  const days = parseDays(t); if (days) out.recvDays = days;
+  const w = parseTimes(t); if (w) Object.assign(out, w);
+  const c = t.match(/(\d{1,3})\s*(?:-\s*)?(?:min(?:ute)?s?|mins?)\.?\s*(?:prior|before|ahead|out|in advance|notice|away|beforehand)/i) || t.match(/call\w*[^.]{0,40}?(\d{1,3})\s*min/i);
+  if (c && +c[1] >= 5 && +c[1] <= 120) out.callAhead = +c[1];
+  return out;
+}
