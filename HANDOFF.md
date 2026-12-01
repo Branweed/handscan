@@ -43,7 +43,7 @@ Repo is public: no passwords, driver names or employee IDs here.
 - Not testable here; syntax-checked only. Goal: a tag through plastic in 1–2 s. Brandon timed v31 at ~3 s or more, depending on angle and focus; the Pickup Board scanner (visual-shopping-list `app.js`, plain `det.detect(video)` at 720p, 4 retail formats) felt much faster, so v35 borrows that. If still slow, next ideas: 720p instead of 1080p for the untouched frames, drop Code 39, skip the contrast pass on phones where `bcs-favor` is full.
 
 ## Publishing
-- Edit, bump `VERSION` in `sw.js` (now `manifest-check-v39`), push. Rule changes also go in the Firebase console.
+- Edit, bump `VERSION` in `sw.js` (now `manifest-check-v40`), push. Rule changes also go in the Firebase console.
 - Demo mode: apiKey starting with "PASTE" in `shared.js`.
 - Claude can't type passwords or create accounts.
 
@@ -72,6 +72,20 @@ Repo is public: no passwords, driver names or employee IDs here.
 - Day view shows ~ETA chips (red if after the window) and a leave/Lakeville/back line; Copy stop list includes ETAs.
 - Tests: `tests/docs_paste.js`, `tests/p_plan.js` serve the repo through Playwright routing (no web server, demo mode by rewriting apiKey on the fly). Both pass. The older tests still need the http.server copy, which this workspace refused to start this session.
 - Known: insertion packs nearby stops onto as few truck-days as fit (empty truck-days are fine); no real drive times.
+
+## Apex buyers import (Dec 1, v40)
+- Claude pulled Apex (app.apextrading.com, Brandon signed in to the built-in browser) via its own API: `POST /b-api/buyers/paginated` {page} (10 per page, 80 pages, sequential only: parallel gets refused), then `GET /b-api/buyers/<uuid>` per buyer (coordinates, notes, receiving_* fields; 4 at a time OK). ~8 min total.
+- Kept 523 active buyers (ordered before, or stage Active/First Order/Occasional). Saved 530 writes → 520 `buyers` docs (key = license, or name): name, license, address, lat/lng (`geo: "apex"`), `apexName`, `apexGroup`, Receiving notes in office `notes` ("From Apex: …"), and `parseRecv` (shared.js) → `recvDays`/`winFrom`/`winTo`/`callAhead` with `prefSrc: "apex"`. Fill-empty-only. Script: `tests/apex_import.js` (runs in the Route Board tab with `window.__apex`).
+- Moving data between tabs: window.open replaced the Apex tab (lost data); `navigator.clipboard.writeText` was denied; worked: textarea + `execCommand("copy")` on a real click in Apex, then **Brandon** pressed Ctrl+V in a paste box on the Route Board (the pane blocks Claude's Ctrl+V).
+- The 7 name-only stores from the first transport paste (`n-bud-s-goods-*`, `n-hidden-wonders`, `n-smyth-pure-*`, `n-local-calyx`) got their Apex data. Local / Calyx = Calyx Peak dba Local Cannabis Co, Swampscott (Brandon confirmed). Bud's Goods Lakeville is its own store (MP281507).
+- Not done: future sheet pastes only match stores by exact name, so new sheet names won't find their Apex store. Next: match on `apexName` / town words.
+
+## Next build (Brandon asked Dec 1): route sheet with map + directions
+Ideas agreed in chat; build in this order (all free):
+1. **Real road times:** OSRM public server (router.project-osrm.org `/route/v1/driving/` and `/table/`) for drive times and turn-by-turn; fall back to straight-line × 1.3 when offline. Use it in Plan routes and the day view ETAs.
+2. **Route sheet per truck-day** (Day view button "Route sheet"): printable page (Save as PDF from the print dialog) with the map and line, ordered stops with ETA, window, call-ahead, phone, driver note, and the turn-by-turn steps between stops.
+3. **Downloads:** GPX (and KML) of the stops + road line for nav apps; Google Maps links already exist (9 stops per link).
+4. Optional: the same sheet on the driver's phone run screen.
 
 ## Then, with Brandon, in order
 0. **Get the failed transport paste:** paste again on v39 (hard refresh), click "Copy paste for Claude", paste it in the chat; fix `parseSheet`/`sheetGrid` from it and add it to `tests/docs_paste.js` (strip names if needed).
