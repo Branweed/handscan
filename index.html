@@ -35,8 +35,17 @@
 <main id="app"><div class="empty">Loading…</div></main>
 <script type="module">
 import { DEMO, h, swap, normalizeTag, fmtQty, fmtDate, fmtTime, summarize, tagNode, packageCount, stopIsDone, RESULT, plural, friendlyError,
-  runTitle, manifestNos, crewNames, firstName, stopSets, setText, multiOrigin, boxLabel, KNOWN_TRUCKS, mergeCrew, personKey, whoKey, LOAD, loadSummary, navUrl } from "./shared.js";
+  runTitle, manifestNos, crewNames, firstName, stopSets, setText, multiOrigin, boxLabel, KNOWN_TRUCKS, mergeCrew, personKey, whoKey, LOAD, loadSummary, navUrl, telHref } from "./shared.js";
 import { createStore } from "./store.js";
+// Store preferences the office set on the Route Board: hours, call ahead (with a tap-to-call button) and extra requests.
+function storePrefs(st) {
+  if (!st.window && !st.callAhead && !(st.prefs || []).length && !st.contactPhone) return null;
+  return h("div", { class: "banner", style: { margin: "10px 0 0", display: "flex", flexDirection: "column", gap: "4px", alignItems: "flex-start" } },
+    st.window ? h("div", null, `🕘 Receives ${st.window}`) : null,
+    st.callAhead ? h("div", null, `📞 Call ${st.callAhead} min before you arrive${st.contactName ? ` (ask for ${st.contactName})` : ""}`) : st.contactName ? h("div", null, `👤 Ask for ${st.contactName}`) : null,
+    (st.prefs || []).map(p => h("div", null, `⭐ ${p}`)),
+    st.contactPhone ? h("a", { class: "btn small", href: telHref(st.contactPhone), style: { marginTop: "4px" } }, `Call ${st.contactPhone}`) : null);
+}
 import { scanMany, signal } from "./barcode-scanner.js";
 
 const root = document.getElementById("app"), $ = id => document.getElementById(id);
@@ -206,6 +215,7 @@ function manifestView() {
             h("div", { class: "rb" }, h("b", null, s.name), done ? h("span", { class: "chip ok" }, "Finished") : null),
             h("div", { class: "meta" }, s.address || s.license),
             s.driverNote ? h("div", { class: "meta" }, `📝 ${s.driverNote}`) : null,
+            s.window || s.callAhead ? h("div", { class: "meta" }, [s.window ? `🕘 ${s.window}` : "", s.callAhead ? `📞 Call ${s.callAhead} min ahead` : ""].filter(Boolean).join("   ")) : null,
             stopSets(s).map(x => h("div", { class: "meta" }, setText(x))),
             h("div", { class: "meta" }, `${got} of ${n} scanned`, issues ? h("span", { class: "chip bad", style: { marginLeft: "8px" } }, plural(issues, "problem")) : null))),
         h("div", { class: "bar" }, h("i", { style: { width: `${n ? (got / n) * 100 : 0}%` } })));
@@ -242,6 +252,7 @@ function stopView(stop) {
       h("div", { class: "meta" }, [stop.address, stop.license].filter(Boolean).join(" · ")),
       stopSets(stop).map(x => h("div", { class: "meta" }, setText(x))),
       stop.driverNote ? h("div", { class: "banner", style: { margin: "10px 0 0" } }, `📝 ${stop.driverNote}`) : null,
+      storePrefs(stop),
       navUrl(stop) ? h("a", { class: "btn", href: navUrl(stop), target: "_blank", rel: "noopener", style: { marginTop: "10px" } }, "🧭  Navigate") : null,
       h("div", { class: "rb", style: { marginTop: "8px" } }, h("b", null, `${scanned.length} of ${stop.packages.length} scanned`), done ? h("span", { class: "chip ok" }, "Finished") : null),
       h("div", { class: "bar" }, h("i", { style: { width: `${stop.packages.length ? (scanned.length / stop.packages.length) * 100 : 0}%` } })),

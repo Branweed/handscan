@@ -72,12 +72,12 @@ pre.raw{white-space:pre-wrap;font-size:12px;max-height:240px;overflow:auto;backg
 <main id="app"><div class="empty">Loading…</div></main>
 <dialog id="dlg"></dialog>
 <script type="module">
-import { h, swap, uid, friendlyError, ORIGINS, buyerKey, fmtDate } from "./shared.js";
+import { h, swap, uid, friendlyError, ORIGINS, buyerKey, fmtDate, DAY_SHORT, fmtWindow, recvDaysText, receivesOn, personKey } from "./shared.js";
 import { createStore } from "./store.js";
 import * as P from "./manifest-parser.js";
 
 const root = document.getElementById("app"), $ = id => document.getElementById(id), dlg = $("dlg");
-const R = { store: null, user: undefined, profile: undefined, loaded: false, buyers: {}, stops: [], trucks: [], start: null,
+const R = { store: null, user: undefined, profile: undefined, loaded: false, buyers: {}, stops: [], trucks: [], driverNames: [], start: null,
   week: mondayOf(new Date()), view: "board", day: "", truck: "", loop: true, error: "", flash: "", unsub: {},
   map: null, layer: null, fitFor: "", mapEl: h("div", { id: "map" }), geoQ: [], geoRunning: false, geoTried: new Set() };
 
@@ -92,6 +92,7 @@ const R = { store: null, user: undefined, profile: undefined, loaded: false, buy
       if (p && p.role === "admin" && was !== "admin") {
         R.unsub.b = R.store.watchBuyers(l => { R.buyers = Object.fromEntries(l.map(b => [b.id, b])); render(); queueGeo(); }, onErr);
         R.unsub.s = R.store.watchRouteStops(l => { R.stops = l; R.loaded = true; render(); queueGeo(); }, onErr);
+        R.unsub.n = R.store.watchDriverNames(n => { R.driverNames = n || []; }, () => {});
         R.unsub.t = R.store.watchTrucks(l => { R.trucks = l.filter(t => !String(t.id || "").startsWith("_")).map(t => t.code || t.id); render(); }, () => {});
       }
       render();
@@ -143,6 +144,16 @@ function placeChip(s) {
   if (b.geo === "notfound") return chip("Not found on map", "bad");
   if (b.geo === "city") return chip("Town only on map");
   return null;
+}
+// Store preference chips: hours, call ahead, drivers to keep away, extra preferences, and a warning when the day doesn't suit.
+function prefChips(s, full) {
+  const b = buyerOf(s), w = fmtWindow(b), days = recvDaysText(b), extra = (b.prefs || []).filter(p => p && p.text), out = [];
+  if (s.day && !receivesOn(b, s.day)) out.push(chip(`Doesn't receive ${DAY_SHORT[fromIso(s.day).getDay()]}`, "bad"));
+  if (w || days) out.push(chip("🕘 " + ([full ? days : "", w].filter(Boolean).join(" ") || days)));
+  if (+b.callAhead > 0) out.push(chip(`📞 ${b.callAhead} min`));
+  if ((b.noDrivers || []).length) out.push(h("span", { class: "chip warn", title: "Don't send: " + b.noDrivers.join(", ") }, full ? "🚫 " + b.noDrivers.join(", ") : `🚫 ${b.noDrivers.length} driver${b.noDrivers.length > 1 ? "s" : ""}`));
+  if (extra.length) out.push(full ? extra.map(p => chip((p.driver ? "⭐ " : "🗒 ") + p.text, "note")) : h("span", { class: "chip note", title: extra.map(p => p.text).join("\n") }, `⭐ ${extra.length} pref${extra.length > 1 ? "s" : ""}`));
+  return out;
 }
 const truckList = () => h("datalist", { id: "trucklist" }, [...new Set([...R.trucks, ...R.stops.map(s => s.truck)].filter(Boolean))].sort().map(c => h("option", { value: c })));
 const inp = (v, attrs = {}) => h("input", { value: v || "", ...attrs });
@@ -205,7 +216,7 @@ function card(s) {
       onkeydown: e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); editStop(s.id); } } },
     h("b", null, nameOf(s)),
     h("span", { class: "meta" }, [cityOf(addrOf(s)), s.invoiceNo ? "Invoice " + s.invoiceNo : ""].filter(Boolean).join(" · ")),
-    h("span", { class: "chips" }, sentChip(s), s.truck ? chip(s.truck) : null, note ? h("span", { class: "chip note", title: note }, clip(note, 28)) : null, placeChip(s)));
+    h("span", { class: "chips" }, sentChip(s), s.truck ? chip(s.truck) : null, note ? h("span", { class: "chip note", title: note }, clip(note, 28)) : null, prefChips(s, false), placeChip(s)));
   return el;
 }
 async function moveTo(id, day) {
@@ -269,7 +280,7 @@ function stopRow(s, i, list) {
     h("span", { class: "n" }, String(i + 1)),
     h("div", { class: "txt", onclick: () => editStop(s.id), title: "Click to edit" },
       h("b", null, nameOf(s)), h("div", { class: "meta" }, addrOf(s) || "No address yet"),
-      h("div", { class: "chips" }, sentChip(s), s.invoiceNo ? chip("Invoice " + s.invoiceNo) : null, note ? h("span", { class: "chip note" }, note) : null, placeChip(s))),
+      h("div", { class: "chips" }, sentChip(s), s.invoiceNo ? chip("Invoice " + s.invoiceNo) : null, note ? h("span", { class: "chip note" }, note) : null, prefChips(s, true), placeChip(s))),
     h("div", { class: "updn" },
       h("button", { class: "small", "aria-label": "Move up", disabled: i === 0, onclick: () => reorder(list, i, i - 1) }, "▲"),
       h("button", { class: "small", "aria-label": "Move down", disabled: i === list.length - 1, onclick: () => reorder(list, i, i + 1) }, "▼")));
@@ -328,9 +339,16 @@ function mapsLinks(list) {
   }
   return out;
 }
+function prefLine(b) {
+  const w = [recvDaysText(b), fmtWindow(b)].filter(Boolean).join(" "), p = [];
+  if (w) p.push("Receives " + w);
+  if (+b.callAhead > 0) p.push(`call ${b.callAhead} min ahead${b.contactPhone ? " " + b.contactPhone : ""}`);
+  (b.prefs || []).filter(x => x && x.driver && x.text).forEach(x => p.push(x.text));
+  return p.length ? ". " + p.join("; ") : "";
+}
 async function copyList(list) {
   const lines = [`${dayLong(R.day)}${R.truck ? " · " + R.truck : ""}`, R.start ? `Start: ${R.start.name}, ${R.start.address}` : "",
-    ...list.map((s, i) => `${i + 1}. ${nameOf(s)}, ${addrOf(s) || "no address"}${s.invoiceNo ? ` (invoice ${s.invoiceNo})` : ""}${noteOf(s) ? `. ${noteOf(s)}` : ""}`)];
+    ...list.map((s, i) => `${i + 1}. ${nameOf(s)}, ${addrOf(s) || "no address"}${s.invoiceNo ? ` (invoice ${s.invoiceNo})` : ""}${noteOf(s) ? `. ${noteOf(s)}` : ""}${prefLine(buyerOf(s))}`)];
   try { await navigator.clipboard.writeText(lines.filter(Boolean).join("\n")); flash("Stop list copied."); }
   catch (e) { R.error = "Couldn't copy. Your browser blocked the clipboard."; render(); }
 }
@@ -431,12 +449,13 @@ function editStop(id) {
     invoiceNo: inp(s.invoiceNo), day: inp(s.day, { type: "date" }), truck: inp(s.truck, { list: "trucklist", style: "text-transform:uppercase", placeholder: "e.g. W99" }),
     driverNote: inp(b.driverNote, { placeholder: "e.g. Use the back lot gate" }), notes: h("textarea", { rows: 3, placeholder: "Receiving hours, who to ask for, anything Brian should know" }) };
   f.notes.value = b.notes || "";
+  const pf = prefForm(b);
   openDialog(h("form", { class: "dbody", onsubmit: async e => {
       e.preventDefault();
       const name = f.name.value.trim(), license = f.license.value.trim().toUpperCase(), address = f.address.value.trim();
       if (!name && !license) { msg.textContent = "Enter the buyer's name or license."; return; }
       const key = license ? buyerKey(license) : s.buyerKey || buyerKey("", name), old = R.buyers[key] || {};
-      const bp = { name, license, address, driverNote: f.driverNote.value.trim(), notes: f.notes.value.trim() };
+      const bp = { name, license, address, driverNote: f.driverNote.value.trim(), notes: f.notes.value.trim(), ...pf.read() };
       if ((old.address || "") !== address) Object.assign(bp, { lat: null, lng: null, geo: null });
       const day = f.day.value || "", truck = f.truck.value.trim().toUpperCase();
       const sp = { buyerKey: key, name, license, address, invoiceNo: f.invoiceNo.value.trim(), day, truck };
@@ -453,6 +472,7 @@ function editStop(id) {
     lab("Street address", f.address),
     h("div", { class: "grid2" }, lab("Invoice #", f.invoiceNo), lab("Delivery day (blank = unscheduled)", f.day)),
     h("div", { class: "grid2" }, lab("Truck", f.truck), lab("Note for the driver (shows on their phone)", f.driverNote)),
+    pf.el,
     lab("Office notes about this buyer (drivers never see these)", f.notes),
     truckList(), msg,
     h("div", { class: "btns" },
@@ -463,6 +483,53 @@ function editStop(id) {
         if (!confirm("Remove this invoice from the board? The buyer's profile and notes stay.")) return;
         try { await R.store.deleteRouteStop(id); closeDialog(); } catch (err) { msg.textContent = friendlyError(err); }
       } }, "Remove from board"))));
+}
+
+// Store preferences: receiving days and hours, call ahead, drivers to keep away, and any other preference the office wants.
+function prefForm(b) {
+  const days = new Set(b.recvDays || []), dayBoxes = [1, 2, 3, 4, 5, 6, 0].map(d => {
+    const c = h("input", { type: "checkbox", checked: days.has(d) }); c.dataset.d = d;
+    return h("label", { class: "chk" }, c, DAY_SHORT[d]);
+  });
+  const from = inp(b.winFrom, { type: "time" }), to = inp(b.winTo, { type: "time" });
+  const mins = [0, 10, 15, 20, 30, 45, 60], cur = +b.callAhead || 0;
+  if (!mins.includes(cur)) mins.push(cur);
+  const call = h("select", null, mins.sort((x, y) => x - y).map(m => h("option", { value: String(m), selected: m === cur }, m ? `Yes, ${m} min before` : "No")));
+  const contact = inp(b.contactName, { placeholder: "Who to ask for" }), phone = inp(b.contactPhone, { type: "tel", placeholder: "Number to call" });
+  const known = [...(R.driverNames || [])], no = (b.noDrivers || []).slice();
+  for (const n of no) if (!known.some(k => personKey(k) === personKey(n))) known.push(n);
+  const drvBoxes = known.sort((x, y) => x.localeCompare(y)).map(n => {
+    const c = h("input", { type: "checkbox", checked: no.some(x => personKey(x) === personKey(n)) }); c.dataset.n = n;
+    return h("label", { class: "chk" }, c, n);
+  });
+  const rows = h("div", { style: { display: "flex", flexDirection: "column", gap: "6px" } });
+  const addRow = (p = { text: "", driver: true }) => {
+    const t = inp(p.text, { placeholder: "e.g. Bring the invoice inside, park on the street", style: "flex:1" });
+    const d = h("input", { type: "checkbox", checked: p.driver !== false });
+    const row = h("div", { class: "prefrow", style: { display: "flex", gap: "8px", alignItems: "center" } }, t,
+      h("label", { class: "chk", style: { whiteSpace: "nowrap" }, title: "Show this on the driver's phone" }, d, "Driver sees"),
+      h("button", { type: "button", class: "small", "aria-label": "Remove", onclick: () => row.remove() }, "✕"));
+    row._read = () => ({ text: t.value.trim(), driver: d.checked });
+    rows.append(row);
+  };
+  (b.prefs || []).forEach(addRow);
+  const el = h("fieldset", { class: "prefs", style: { border: "1px solid var(--line)", borderRadius: "12px", padding: "10px 12px", display: "flex", flexDirection: "column", gap: "10px" } },
+    h("legend", { style: { fontWeight: 800, padding: "0 6px" } }, "Store preferences"),
+    h("div", null, h("div", { class: "meta" }, "Takes deliveries on (none checked = any day)"), h("div", { class: "btns", style: { gap: "12px" } }, dayBoxes)),
+    h("div", { class: "grid2" }, lab("Receiving from", from), lab("Until", to)),
+    h("div", { class: "grid2" }, lab("Call ahead?", call), lab("Contact", contact)),
+    h("div", { class: "grid2" }, lab("Phone", phone), h("div")),
+    h("div", null, h("div", { class: "meta" }, "Don't send these drivers (office only, drivers never see this)"),
+      drvBoxes.length ? h("div", { class: "btns", style: { gap: "12px" } }, drvBoxes) : h("div", { class: "meta" }, "No driver names yet. They come from Office → Trucks & phones.")),
+    h("div", null, h("div", { class: "meta" }, "Other preferences"), rows,
+      h("button", { type: "button", class: "small", style: { marginTop: "6px" }, onclick: () => addRow() }, "+ Add a preference")));
+  const read = () => ({
+    recvDays: dayBoxes.map(l => l.querySelector("input")).filter(c => c.checked).map(c => +c.dataset.d),
+    winFrom: from.value || "", winTo: to.value || "", callAhead: +call.value || 0,
+    contactName: contact.value.trim(), contactPhone: phone.value.trim(),
+    noDrivers: drvBoxes.map(l => l.querySelector("input")).filter(c => c.checked).map(c => c.dataset.n),
+    prefs: [...rows.children].map(r => r._read()).filter(p => p.text) });
+  return { el, read };
 }
 
 function editStart() {

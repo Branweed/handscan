@@ -80,7 +80,7 @@ table.res th{font-size:12px;color:var(--muted);text-transform:uppercase;letter-s
 <main id="app"><div class="empty">Loading…</div></main>
 <script type="module">
 import { DEMO, h, swap, uid, normalizeTag, looksLikeTag, fmtQty, fmtDate, fmtTime, summarize, tagNode, packageCount, stopIsDone, plural, downloadCsv,
-  friendlyError, manifestNos, runTitle, crewNames, firstName, vehicleInfo, adminEmail, stopSets, stopManifestNos, setText, multiOrigin, boxLabel, ORIGINS, mergeCrew, personKey, whoKey, LOAD, loadSummary, KNOWN_TRUCKS, buyerKey } from "./shared.js";
+  friendlyError, manifestNos, runTitle, crewNames, firstName, vehicleInfo, adminEmail, stopSets, stopManifestNos, setText, multiOrigin, boxLabel, ORIGINS, mergeCrew, personKey, whoKey, LOAD, loadSummary, KNOWN_TRUCKS, buyerKey, driverPrefs, barredDrivers, receivesOn, DAY_SHORT } from "./shared.js";
 import { createStore } from "./store.js";
 
 const root = document.getElementById("app"), $ = id => document.getElementById(id);
@@ -210,6 +210,19 @@ async function readFiles(list, add = false) {
 
 // Route Board: put the stops in the planned order, pre-pick the planned truck, and bring each buyer's driver note and fixed pin along.
 // Matched by WTI/invoice # (any day), else by license on the same day. Office-only notes are never copied onto a run.
+const PREF_KEYS = ["window", "callAhead", "contactName", "contactPhone", "prefs"];
+// Store preference problems for this upload: a driver the store asked not to get, or a day the store doesn't receive.
+function prefWarnings(d) {
+  const crew = (d.crew || []).filter(c => c.include).map(c => c.name), out = [];
+  for (const s of d.stops || []) {
+    const b = A.buyers[s._buyer] || (s.license && A.buyers[buyerKey(s.license)]);
+    if (!b) continue;
+    const no = barredDrivers(b, crew);
+    if (no.length) out.push(`${s.name || "A stop"} asked not to get ${no.join(" & ")}.`);
+    if (d.date && !receivesOn(b, d.date)) { const [y, m, dd] = d.date.split("-").map(Number); out.push(`${s.name || "A stop"} doesn't take deliveries on ${DAY_SHORT[new Date(y, m - 1, dd).getDay()]}.`); }
+  }
+  return out;
+}
 function applyPlan(d) {
   const norm = x => String(x || "").toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/^0+/, "");
   const invs = s => [...stopSets(s).map(x => x.invoiceNo), s.invoiceNo].map(norm).filter(Boolean);
@@ -221,6 +234,9 @@ function applyPlan(d) {
     if (r) hit.set(s.id, r);
     const b = A.buyers[lk] || (r && A.buyers[r.buyerKey]) || {};
     s.driverNote = b.driverNote || "";
+    for (const k of PREF_KEYS) delete s[k];
+    Object.assign(s, driverPrefs(b));
+    s._buyer = lk || (r && r.buyerKey) || "";
     if (b.geo === "manual" && typeof b.lat === "number" && typeof b.lng === "number") { s.lat = b.lat; s.lng = b.lng; }
     if (!String(s.address || "").trim() && b.address) s.address = b.address;
   }
@@ -240,6 +256,7 @@ function applyPlan(d) {
     missing: truck ? plan.filter(r => r.day === day && r.truck === truck && !used.has(r.id) && !(r.sentRunId && A.manifests.some(m => m.id === r.sentRunId))).map(r => r.name || "a stop") : [],
     clash: truck && fromManifest && fromManifest !== truck.toUpperCase() ? fromManifest : "" };
 }
+const prefText = s => [s.window ? "receives " + s.window : "", s.callAhead ? `call ${s.callAhead} min ahead${s.contactPhone ? " (" + s.contactPhone + ")" : ""}` : "", ...(s.prefs || [])].filter(Boolean).join("; ");
 function planNote(d) {
   const p = d.plan; if (!p) return null;
   const day = p.day ? fmtDate(p.day) : "";
@@ -286,9 +303,10 @@ function draftView() {
       crit.length ? h("ul", { class: "warnlist", style: { color: "var(--bad)", fontWeight: 700 } }, crit.map(w => h("li", null, w.replace(/^⚠\s*/, "")))) : null,
       other.length ? h("ul", { class: "warnlist" }, other.map(w => h("li", null, w))) : null,
       h("div", { class: "grid2", style: { marginTop: "12px" } },
-        h("label", { class: "f" }, "Delivery date", h("input", { type: "date", "data-k": "d-date", value: d.date, oninput: set(d, "date") })),
+        h("label", { class: "f" }, "Delivery date", h("input", { type: "date", "data-k": "d-date", value: d.date, oninput: set(d, "date"), onchange: () => render() })),
 ),
       planNote(d),
+      (() => { const w = prefWarnings(d); return w.length ? h("ul", { class: "warnlist" }, w.map(x => h("li", null, "⚠ Store preference: " + x))) : null; })(),
       d._results ? h("div", { class: "addmore" },
         h("div", { class: "meta" }, single.length
           ? `Only one set found for ${single.map(s => `${s.name} (${s.sets[0].origin})`).join(", ")}. If ${single.length > 1 ? "there are" : "there's"} more for ${single.length > 1 ? "them" : "it"}, add the other manifest and WTI.`
@@ -308,6 +326,7 @@ function draftView() {
         s.sets && s.sets.length ? null : h("label", { class: "f" }, "Metrc manifest #", h("input", { "data-k": `s-${s.id}-m`, value: s.manifestNo || "", oninput: set(s, "manifestNo") })),
         s.sets && s.sets.length ? null : h("label", { class: "f" }, "Invoice (WTI) #", h("input", { "data-k": `s-${s.id}-i`, value: s.invoiceNo || "", oninput: set(s, "invoiceNo") })),
         h("label", { class: "f" }, "Note for the driver", h("input", { "data-k": `s-${s.id}-dn`, value: s.driverNote || "", oninput: set(s, "driverNote"), placeholder: "Shows on their phone" }))),
+      prefText(s) ? h("div", { class: "meta", style: { margin: "0 0 6px" } }, "Store preferences on the driver's phone: " + prefText(s)) : null,
       s.sets && s.sets.length ? h("div", { class: "sets" }, s.sets.map(x => h("div", { class: "set" },
         x.originShort ? h("span", { class: "chip" }, x.originShort) : null, setText(x),
         x.invoiceNo ? null : h("span", { class: "chip warn", style: { marginLeft: "6px" } }, "no WTI")))) : null,
@@ -377,6 +396,7 @@ async function saveDraft() {
   const stops = d.stops.map((s, i) => ({ id: s.id, name: s.name.trim() || `Stop ${i + 1}`, license: s.license.trim(), address: s.address.trim(),
     manifestNo: String(s.manifestNo || "").trim(), invoiceNo: String(s.invoiceNo || "").trim(),
     ...(String(s.driverNote || "").trim() ? { driverNote: String(s.driverNote).trim() } : {}),
+    ...Object.fromEntries(PREF_KEYS.filter(k => s[k] != null && s[k] !== "").map(k => [k, s[k]])),
     ...(typeof s.lat === "number" && typeof s.lng === "number" ? { lat: s.lat, lng: s.lng } : {}),
     ...(s.sets && s.sets.length ? { sets: s.sets.map(x => ({ manifestNo: x.manifestNo || "", invoiceNo: x.invoiceNo || "", origin: x.origin || "", originShort: x.originShort || "", originLicense: x.originLicense || "" })) } : {}),
     packages: s.packages.map(p => ({ tag: normalizeTag(p.tag), item: p.item.trim(), qty: String(p.qty).trim(), uom: p.uom.trim(), batch: p.batch.trim(), box: String(p.box || "").trim(),
@@ -480,6 +500,7 @@ function detailView(m) {
         stopSets(s).map(x => h("div", { class: "meta" }, setText(x))),
         h("div", { class: "meta" }, [s.license, s.address].filter(Boolean).join(" · ")),
         s.driverNote ? h("div", { class: "meta" }, `Note for the driver: ${s.driverNote}`) : null,
+        prefText(s) ? h("div", { class: "meta" }, `Store preferences: ${prefText(s)}`) : null,
         p.matched.size ? h("button", { class: "small", style: { margin: "6px 0 2px" }, onclick: async e => {
           const btn = e.currentTarget, tags = s.packages.filter(pk => p.matched.has(pk.tag)).map(pk => pk.tag);
           try { await navigator.clipboard.writeText(tags.join("\n")); btn.textContent = `✓ Copied ${plural(tags.length, "tag")}`; }

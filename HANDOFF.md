@@ -28,6 +28,9 @@ Repo is public: no passwords, driver names or employee IDs here.
 - Firestore (office-only rules): `buyers/{license}` { name, license, address, lat, lng, geo, notes (office), driverNote }, `buyers/_start` (where trucks leave from), `routeStops/{id}` { buyerKey, name, license, address, invoiceNo, day, truck, order }. Watches the last 90 days.
 - Upload uses the plan (v33, `applyPlan` in admin.html): stops matched by WTI/invoice # (any day, leading zeros ignored), else license on the delivery date. Stops sorted by the plan's truck and order, unmatched last. The truck is pre-picked from the plan only if the manifest has none; if they differ, the review says so with a "Use W12" button. It also lists stops on another truck and planned stops missing from the files. Each stop gets the buyer's `driverNote` (editable on review) and the pin if fixed by hand (`lat`/`lng`); office `notes` never go on a run. `buyerKey` now lives in shared.js.
 - Sent flag (v34): Send to truck marks the matched `routeStops` with `sentRunId`, `sentTruck`, `sentDate`, `sentAt` (`markPlanSent`); deleting the run clears them (`clearPlanSent`). Route Board cards and day list show "✓ Sent on W99"; the edit dialog has "Mark not sent". Upload review warns "Already sent on a run" and leaves sent stops out of "planned but missing". No rule change.
+- Store preferences (v36): the stop edit dialog has a "Store preferences" box saved on the buyer: `recvDays` [0–6, Sun=0; empty = any day], `winFrom`/`winTo` "HH:MM", `callAhead` (min), `contactName`, `contactPhone`, `noDrivers` [names, office only], `prefs` [{text, driver}] (driver=false stays office only). Helpers in shared.js (`fmtWindow`, `recvDaysText`, `receivesOn`, `barredDrivers`, `driverPrefs`). Board cards show 🕘/📞/🚫/⭐ chips and "Doesn't receive Mon" in red; day view shows them in full; Copy stop list includes them. Driver names for the no-send list come from `trucks/_drivers`.
+- Upload (admin.html `applyPlan`) copies `driverPrefs(buyer)` onto each stop (`window`, `callAhead`, `contactName`, `contactPhone`, `prefs`); the review shows them and warns "⚠ Store preference: X asked not to get <driver>" (checked crew) or "doesn't take deliveries on <day>". `noDrivers` and office prefs never go on a run. Phone stop screen shows a banner with hours, call-ahead (ask for contact), ⭐ prefs and a tap-to-call button; run list shows 🕘/📞.
+- Ideas not built: stop order that respects receiving hours (needs drive-time estimates), a Google Sheet import for filling in many stores at once.
 - Next: tune `readInvoice` with a real Apex invoice.
 
 ## Scanner (barcode-scanner.js)
@@ -40,7 +43,7 @@ Repo is public: no passwords, driver names or employee IDs here.
 - Not testable here; syntax-checked only. Goal: a tag through plastic in 1–2 s. Brandon timed v31 at ~3 s or more, depending on angle and focus; the Pickup Board scanner (visual-shopping-list `app.js`, plain `det.detect(video)` at 720p, 4 retail formats) felt much faster, so v35 borrows that. If still slow, next ideas: 720p instead of 1080p for the untouched frames, drop Code 39, skip the contrast pass on phones where `bcs-favor` is full.
 
 ## Publishing
-- Edit, bump `VERSION` in `sw.js` (now `manifest-check-v35`), push. Rule changes also go in the Firebase console.
+- Edit, bump `VERSION` in `sw.js` (now `manifest-check-v36`), push. Rule changes also go in the Firebase console.
 - Demo mode: apiKey starting with "PASTE" in `shared.js`.
 - Claude can't type passwords or create accounts.
 
@@ -48,6 +51,7 @@ Repo is public: no passwords, driver names or employee IDs here.
 - index/admin/routes load with no console errors. v34 passed end to end: CSV upload matched the plan (order, truck, driver note, "not on plan", "planned but missing"), Send set `sentRunId/sentTruck/sentDate`, Route Board showed "✓ Sent on T1", a second upload warned "Already sent", run delete and "Mark not sent" cleared it. `applyPlan` invoice match (leading zeros, other day) checked in node.
 - v35 `nextMode`: every even frame is full; crop/tight/boost all get turns, favor = full handled. Offline: the app shell and a run load from the service worker in offline mode.
 - Not testable here: real camera speed, real PDFs, Firebase. No bugs found, so still v35.
+- Dec 1 (v36): `tests/p_prefs.js` passed: chips, editor save, wrong-day chip, review line + Mon warning, run carries only driver-facing prefs, phone banner + call button, no console errors. Barred-driver warning checked in node only (CSV uploads have no crew). `b_flow.js` times out on v35 too: its hard-coded 2026-10-27 no longer matches the demo plan (seeded on this week's Tuesday); fix the test dates.
 
 ## Solo plan (no Brandon needed; do this first)
 1. **One-command tests:** add `tests/run.sh` that makes the demo copy, serves it, runs every script and prints PASS/FAIL. Check it works.
@@ -56,6 +60,7 @@ Repo is public: no passwords, driver names or employee IDs here.
 Push after each item, then update this file and hand off.
 
 ## Then, with Brandon, in order
+0. **v36 store preferences:** fill in a few real stores on the Route Board (hours, call ahead, no-send drivers, extras), upload a run for one, check the review warnings and the phone banner/tap-to-call.
 1. **Fix what Brandon found testing** (v33–v35 passed a demo test, not tested at work yet). Ask for results first:
    - v35 scanner: time a tag through plastic (goal 1–2 s; was ~3 s), far tags with 3–5× zoom, tap to focus, multi-tag photos. Does any tag type stop reading (QR, older Code 39)? Too dark (glare exposure)?
    - v34 sent flag: send a run planned on the Route Board, check its cards show ✓ Sent; delete a test run and check the flag clears.

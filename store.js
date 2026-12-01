@@ -241,6 +241,8 @@ function seedRoutes() {
   const stops = {};
   B.forEach(([lic, name, address, lat, lng, driverNote, notes], i) => {
     buyers[lic] = { name, license: lic, address, lat, lng, geo: "ok", driverNote, notes };
+    if (lic === "DEMO-NB1") Object.assign(buyers[lic], { recvDays: [2, 4], winFrom: "09:00", winTo: "15:00", callAhead: 15, contactName: "Dana", contactPhone: "508-555-0100",
+      noDrivers: ["Sam Demo"], prefs: [{ text: "Bring the invoice inside", driver: true }, { text: "Slow to sign for transfers", driver: false }] });
     stops["demo-r" + i] = { buyerKey: lic, name, license: lic, address, invoiceNo: String(20418 + i * 4), day: i < 2 ? tue : "", truck: i < 2 ? "T1" : "", order: i, createdAt: Date.now() + i, updatedAt: Date.now() };
   });
   return { buyers, stops };

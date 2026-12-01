@@ -218,3 +218,44 @@ export function friendlyError(e) {
   if (/weak-password/.test(c)) return "The password needs at least 6 characters.";
   return "Something went wrong: " + c;
 }
+
+/* ---------------- store preferences (Route Board buyer profiles) ---------------- */
+// Saved on buyers/{license}: recvDays [0-6, Sun=0] (empty = any day), winFrom/winTo "HH:MM", callAhead (minutes, 0 = no),
+// contactName, contactPhone, noDrivers [names], prefs [{ text, driver }] (driver = shows on the phone).
+export const DAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+export function fmtClock(t) {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(t || "")); if (!m) return "";
+  const hr = +m[1], ap = hr < 12 ? "a" : "p", h12 = hr % 12 || 12;
+  return m[2] === "00" ? `${h12}${ap}` : `${h12}:${m[2]}${ap}`;
+}
+export function fmtWindow(b) {
+  const f = fmtClock(b && b.winFrom), t = fmtClock(b && b.winTo);
+  return f && t ? `${f}–${t}` : f ? `after ${f}` : t ? `before ${t}` : "";
+}
+export const recvDaysText = b => {
+  const d = ((b && b.recvDays) || []).slice().sort((x, y) => ((x + 6) % 7) - ((y + 6) % 7));
+  return d.length && d.length < 7 ? d.map(x => DAY_SHORT[x]).join(", ") : "";
+};
+// Does the store take deliveries on this date ("YYYY-MM-DD")? true when no days are set.
+export function receivesOn(b, isoDay) {
+  const d = (b && b.recvDays) || [];
+  if (!d.length || !isoDay) return true;
+  const [y, m, dd] = isoDay.split("-").map(Number);
+  return d.includes(new Date(y, m - 1, dd).getDay());
+}
+// Drivers this store asked not to get, matched however the name is written.
+export const barredDrivers = (b, names) => {
+  const no = ((b && b.noDrivers) || []).map(personKey).filter(Boolean);
+  return (names || []).filter(n => no.includes(personKey(n)));
+};
+// The parts a driver sees, copied onto a run's stop when it's sent. Office notes and the no-send list stay off the phone.
+export function driverPrefs(b) {
+  const o = {}, w = fmtWindow(b), days = recvDaysText(b), prefs = ((b && b.prefs) || []).filter(p => p && p.driver && String(p.text || "").trim()).map(p => String(p.text).trim());
+  if (w || days) o.window = [days, w].filter(Boolean).join(" · ");
+  if (b && +b.callAhead > 0) o.callAhead = +b.callAhead;
+  if (b && String(b.contactName || "").trim()) o.contactName = String(b.contactName).trim();
+  if (b && String(b.contactPhone || "").trim()) o.contactPhone = String(b.contactPhone).trim();
+  if (prefs.length) o.prefs = prefs;
+  return o;
+}
+export const telHref = p => "tel:" + String(p || "").replace(/[^\d+]/g, "");
