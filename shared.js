@@ -259,3 +259,64 @@ export function driverPrefs(b) {
   return o;
 }
 export const telHref = p => "tel:" + String(p || "").replace(/[^\d+]/g, "");
+
+// ---- Transport sheet paste (Route Board "Add from sheet") ----
+// Grid in: rows of cells { text, bg, fg }. One column per weekday ("MONDAY 12/07/26"), truck headings ("W99: names"),
+// then one line per invoice: "<store> [bulk] <5-digit invoice> pull <n>x [cases] [status]". Blue = Fall River, green = Lakeville.
+export const SHEET_TRUCKS = { "berry white": "BW", "white widow": "WW" };
+const DOW = /^(MON|TUE|WED|THU|FRI|SAT|SUN)[A-Z]*\.?\s+(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/i;
+const INV = /^(.+?)\s+(?:(bulk)\s+)?#?(\d{5})\s+pull\s+(\d+)\s*x\b\s*(?:(\d+)\b)?\s*(?:cases?\b)?\s*(.*)$/i;
+export function colorOrigin(c) {
+  const s = String(c || "").trim().toLowerCase(); let r, g, b, m;
+  if ((m = s.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/))) { const x = m[1].length === 3 ? m[1].replace(/./g, "$&$&") : m[1]; [r, g, b] = [0, 2, 4].map(i => parseInt(x.slice(i, i + 2), 16)); }
+  else if ((m = s.match(/rgba?\(\s*(\d+)\D+(\d+)\D+(\d+)/))) [r, g, b] = [m[1], m[2], m[3]].map(Number);
+  else return "";
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+  if (mx - mn < 12) return "";                                   // white / grey / black
+  const d = mx - mn, hue = mx === r ? 60 * (((g - b) / d) % 6) : mx === g ? 60 * ((b - r) / d + 2) : 60 * ((r - g) / d + 4), H = (hue + 360) % 360;
+  return H >= 75 && H < 165 ? "LV" : H >= 165 && H < 265 ? "FR" : "";
+}
+// Clipboard -> grid. Google Sheets puts an HTML table on the clipboard (keeps colors); plain text is tab-separated.
+export function sheetGrid(text, html) {
+  if (html && /<t[dh][\s>]/i.test(html) && typeof DOMParser !== "undefined") {
+    const doc = new DOMParser().parseFromString(html, "text/html"), rows = [];
+    for (const tr of doc.querySelectorAll("tr")) {
+      const row = [];
+      for (const td of tr.querySelectorAll("td,th")) {
+        const st = el => (el && el.getAttribute && el.getAttribute("style")) || "";
+        const pick = (re, ...els) => { for (const el of els) { const m = st(el).match(re); if (m) return m[1]; } return ""; };
+        const inner = td.querySelector("span,font,div");
+        td.querySelectorAll("br").forEach(br => br.replaceWith("\n"));
+        const cell = { text: td.textContent || "", bg: pick(/background(?:-color)?\s*:\s*([^;]+)/i, td, inner) || td.getAttribute("bgcolor") || "",
+          fg: pick(/(?:^|;)\s*color\s*:\s*([^;]+)/i, inner, td) || (td.querySelector("font") || {}).color || "" };
+        row.push(cell);
+        for (let k = 1; k < (+td.getAttribute("colspan") || 1); k++) row.push({ text: "", bg: "", fg: "" });
+      }
+      rows.push(row);
+    }
+    if (rows.length) return rows;
+  }
+  return String(text || "").replace(/\r/g, "").split("\n").map(l => l.split("\t").map(t => ({ text: t.replace(/^"|"$/g, ""), bg: "", fg: "" })));
+}
+export function parseSheet(grid, year = new Date().getFullYear()) {
+  const cols = [], out = [];
+  const colOf = c => (cols[c] ||= { day: "", truck: "", crew: [] });
+  for (const row of grid) row.forEach((cell, c) => {
+    const col = colOf(c), origin = colorOrigin(cell.bg) || colorOrigin(cell.fg);
+    for (const raw of String(cell.text || "").split(/\n/)) {
+      const t = raw.replace(/\s+/g, " ").trim(); if (!t) continue;
+      let m = t.match(DOW);
+      if (m && t.replace(DOW, "").trim().length < 3) { const y = m[4] ? (m[4].length === 2 ? "20" + m[4] : m[4]) : String(year);
+        col.day = `${y}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`; col.truck = ""; col.crew = []; continue; }
+      m = t.match(/^([A-Za-z][A-Za-z0-9 ]{1,20}?)\s*:\s*(.*)$/);
+      if (m) { const k = m[1].trim().toLowerCase(), code = SHEET_TRUCKS[k] || (/^[a-z]{1,3}\d{1,4}$/i.test(m[1].trim()) ? m[1].trim().toUpperCase() : "");
+        if (code) { col.truck = code; col.crew = m[2].split(/\s*(?:,|&|\/|\band\b)\s*/i).map(x => x.trim()).filter(Boolean); continue; } }
+      m = t.match(INV);
+      if (!m) continue;                                           // notes, placeholders without an invoice #
+      out.push({ day: col.day, truck: col.truck, crew: col.crew.slice(), name: m[1].trim(), bulk: !!m[2], invoiceNo: m[3], pulls: +m[4],
+        cases: m[5] ? +m[5] : null, status: (m[6] || "").trim().toLowerCase(), origin });
+    }
+  });
+  return out;
+}
+export const normName = s => String(s || "").toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").trim();

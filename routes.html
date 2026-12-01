@@ -72,7 +72,7 @@ pre.raw{white-space:pre-wrap;font-size:12px;max-height:240px;overflow:auto;backg
 <main id="app"><div class="empty">Loading…</div></main>
 <dialog id="dlg"></dialog>
 <script type="module">
-import { h, swap, uid, friendlyError, ORIGINS, buyerKey, fmtDate, DAY_SHORT, fmtWindow, recvDaysText, receivesOn, personKey } from "./shared.js";
+import { h, swap, uid, friendlyError, ORIGINS, buyerKey, fmtDate, DAY_SHORT, fmtWindow, recvDaysText, receivesOn, personKey, sheetGrid, parseSheet, normName } from "./shared.js";
 import { createStore } from "./store.js";
 import * as P from "./manifest-parser.js";
 
@@ -193,6 +193,7 @@ function boardView() {
       thisWeek ? null : h("button", { class: "small ghost", onclick: () => { R.week = mondayOf(new Date()); render(); } }, "This week"),
       h("span", { style: { flex: "1" } }),
       h("button", { class: "small", onclick: editStart }, R.start ? "Trucks leave from " + R.start.name : "Set where trucks leave from"),
+      h("button", { class: "small", onclick: openSheet }, "Add from sheet"),
       h("button", { class: "small primary", onclick: openAdd }, "Add invoices")),
     R.stops.length ? null : h("div", { class: "card empty" }, "No invoices yet. Click Add invoices and choose the Apex invoice PDFs, or paste an email."),
     h("div", { class: "cols", style: { gridTemplateColumns: `repeat(${cols.length}, minmax(200px, 1fr))` } }, cols));
@@ -215,7 +216,7 @@ function card(s) {
       onclick: () => editStop(s.id),
       onkeydown: e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); editStop(s.id); } } },
     h("b", null, nameOf(s)),
-    h("span", { class: "meta" }, [cityOf(addrOf(s)), s.invoiceNo ? "Invoice " + s.invoiceNo : ""].filter(Boolean).join(" · ")),
+    h("span", { class: "meta" }, [cityOf(addrOf(s)), s.invoiceNo ? "Invoice " + s.invoiceNo : "", s.cases ? s.cases + " cases" : "", s.origin || "", s.status || ""].filter(Boolean).join(" · ")),
     h("span", { class: "chips" }, sentChip(s), s.truck ? chip(s.truck) : null, note ? h("span", { class: "chip note", title: note }, clip(note, 28)) : null, prefChips(s, false), placeChip(s)));
   return el;
 }
@@ -671,6 +672,79 @@ function openAdd() {
       h("button", { type: "button", onclick: () => { draft({ from: "Typed in" }); redraw(); } }, "Add one by hand")),
     status, list, msg,
     h("p", { class: "meta" }, "Check what was read before adding. Buyers are remembered by license, so their address and notes fill in next time."),
+    h("div", { class: "btns" }, addBtn, h("button", { type: "button", onclick: closeDialog }, "Cancel"))));
+  redraw();
+}
+
+// ---- Add from sheet: paste cells copied from the Transport Schedule sheet ----
+const invKey = n => String(n || "").replace(/^0+/, "");
+function openSheet() {
+  let drafts = [];
+  const list = h("div", { style: { display: "flex", flexDirection: "column", gap: "8px" } }), msg = h("div", { class: "err" }), info = h("div", { class: "meta" });
+  const addBtn = h("button", { class: "primary", type: "button", onclick: () => save() }, "Add to board");
+  const buyerByName = n => Object.entries(R.buyers).find(([k, b]) => !k.startsWith("_") && b.name && normName(b.name) === normName(n));
+  function read(text, html) {
+    const rows = parseSheet(sheetGrid(text, html), R.week.getFullYear());
+    const seen = new Set(drafts.map(d => invKey(d.invoiceNo)));
+    for (const x of rows) {
+      if (seen.has(invKey(x.invoiceNo))) continue; seen.add(invKey(x.invoiceNo));
+      const old = R.stops.find(s => s.invoiceNo && invKey(s.invoiceNo) === invKey(x.invoiceNo)), b = buyerByName(x.name);
+      drafts.push({ ...x, use: true, origin: x.origin || (old && old.origin) || "FR", colored: !!x.origin, oldId: old ? old.id : "", known: !!b, cases: x.cases ?? "" });
+    }
+    const colored = rows.some(x => x.origin);
+    info.textContent = rows.length ? `Read ${rows.length} invoice${rows.length === 1 ? "" : "s"}.` + (colored ? " FR/LV taken from the cell colors." : " No cell colors came through, so check FR/LV (set to FR).")
+      : "No invoice lines found. Copy the cells straight from the sheet (lines look like: Store 12345 pull 1x 40).";
+    redraw();
+  }
+  function row(d) {
+    const bind = (k, attrs = {}) => h("input", { value: d[k] ?? "", oninput: e => { d[k] = e.target.value; }, ...attrs });
+    const org = h("select", { onchange: e => { d.origin = e.target.value; } }, ["FR", "LV"].map(v => h("option", { value: v, selected: d.origin === v }, v === "FR" ? "Fall River" : "Lakeville")));
+    return h("div", { class: "draft" + (d.use ? "" : " off") },
+      h("div", { class: "rb" },
+        h("label", { class: "chk" }, h("input", { type: "checkbox", checked: d.use, onchange: e => { d.use = e.target.checked; redraw(); } }), h("b", null, d.name + " · " + d.invoiceNo)),
+        h("span", { class: "chips" }, d.oldId ? chip("On the board: will update") : null, d.known ? chip("Known store") : chip("New store: add address later", "bad"),
+          d.bulk ? chip("bulk") : null, d.status ? chip(d.status) : null)),
+      h("div", { class: "dgrid" }, lab("Store", bind("name")), lab("Day", bind("day", { type: "date" })), lab("Truck", bind("truck", { list: "trucklist", style: "text-transform:uppercase" })),
+        lab("Cases", bind("cases", { type: "number", min: "0" })), lab("Loads at", org)));
+  }
+  function redraw() {
+    list.replaceChildren(...drafts.map(row));
+    const n = drafts.filter(d => d.use).length;
+    addBtn.textContent = n ? `Add ${n} to board` : "Add to board"; addBtn.disabled = !n;
+  }
+  async function save() {
+    const use = drafts.filter(d => d.use && String(d.name).trim());
+    addBtn.disabled = true; addBtn.textContent = "Adding…"; msg.textContent = "";
+    let added = 0, updated = 0; const ord = {};
+    const order = (day, truck) => { if (!day) return 0; const k = day + "|" + truck; return ord[k] = Math.max(ord[k] ?? -1, nextOrder(day, truck) - 1) + 1; };
+    try {
+      for (const d of use) {
+        const day = d.day || "", truck = String(d.truck || "").trim().toUpperCase(), cases = d.cases === "" ? null : +d.cases;
+        const extra = { cases, status: d.status || "", origin: d.origin || "FR", bulk: !!d.bulk, crew: d.crew || [] };
+        const old = d.oldId && R.stops.find(s => s.id === d.oldId);
+        if (old) {
+          const patch = { ...extra, day, truck };
+          if ((old.day || "") !== day || (old.truck || "") !== truck) patch.order = order(day, truck);
+          await R.store.updateRouteStop(old.id, patch); updated++; continue;
+        }
+        const name = String(d.name).trim(), hit = buyerByName(name);
+        let key, b;
+        if (hit) [key, b] = hit; else { key = buyerKey("", name); b = { name }; await R.store.saveBuyer(key, { name, license: "" }); R.buyers[key] ||= b; }
+        await R.store.addRouteStop({ buyerKey: key, name: b.name || name, license: b.license || "", address: b.address || "", invoiceNo: d.invoiceNo,
+          day, truck, order: order(day, truck), ...extra });
+        added++;
+      }
+      closeDialog(); flash([added ? `Added ${added}` : "", updated ? `updated ${updated}` : ""].filter(Boolean).join(", ") + " from the sheet.");
+    } catch (e) { msg.textContent = friendlyError(e); redraw(); }
+  }
+  const box = h("textarea", { rows: 4, placeholder: "Click here and paste (Ctrl+V) the cells you copied from the transport sheet",
+    onpaste: e => { const cd = e.clipboardData; if (!cd) return; e.preventDefault(); read(cd.getData("text/plain"), cd.getData("text/html")); } });
+  openDialog(h("div", { class: "dbody" },
+    h("h2", { class: "title" }, "Add from sheet"),
+    h("p", { class: "meta" }, "In the sheet, select the day columns (headings and truck lines included), copy, then paste here. Nothing in the sheet is changed."),
+    box,
+    h("div", { class: "btns" }, h("button", { type: "button", onclick: () => { if (box.value.trim()) { read(box.value, ""); box.value = ""; } } }, "Read typed text")),
+    info, truckList(), list, msg,
     h("div", { class: "btns" }, addBtn, h("button", { type: "button", onclick: closeDialog }, "Cancel"))));
   redraw();
 }
