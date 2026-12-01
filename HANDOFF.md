@@ -59,6 +59,18 @@ Repo is public: no passwords, driver names or employee IDs here.
 3. **Invoice prep:** make sure the Route Board's "Text read from the file" has a Copy button so Brandon can paste it easily; add it if missing.
 Push after each item, then update this file and hand off.
 
+## Next build (planned Dec 1, nothing coded yet). Build in this order, test in demo mode, push.
+**A. "Add from sheet" on the Route Board.** Brandon copies cells from the work "Transport Schedule LIVE" Google Sheet and pastes them in; each invoice becomes a card. Show a review list like Add invoices, then add the cards. Cards land on their day/truck if the paste says so, otherwise in Unscheduled, and can still be dragged.
+- Sheet layout: one column per weekday, headed "MONDAY 12/07/26". Truck blocks start with "W99: <names>", "Berry White: <names>" (= BW), "White Widow: <names>" (= WW). Then one line per invoice: `<Store name> [bulk] <invoice # (5 digits)> pull <n>x [cases] [status]`, e.g. `Some Store Town 18473 pull 1x 76 drafted`. Cases may be missing; status words seen: drafted, adding. Lines with no invoice # ("Seekonk pull 1x") are placeholders: skip them. Ignore "Do not add notes", "here", free notes. Copied cells may come in tab-separated or as one line per cell.
+- Save `cases` (number) and `status` on routeStops. Match the store to a saved buyer by name (normalized), else make a new buyer with that name for the office to fill in (address, license). Don't create a duplicate if the invoice # is already on the board (update cases/day/truck instead).
+- Never commit the sheet or real store/driver names (public repo); demo data stays made up.
+
+**B. "Build routes" for a day.** Office ticks which trucks run, then it assigns that day's cards to trucks and orders them. Brian can still move cards and use ▲▼ afterwards.
+- Day model per truck: 06:00 start at Fall River → check + load the Fall River invoices (load time grows with cases; Fall River is cramped, can take an hour) → drive to Lakeville → load the Lakeville invoices (quick, organized by truck) → deliveries. Settings (saved in `buyers/_start` or a `settings` doc, editable on the Route Board): start 06:00; Fall River load = 15 min + 0.25 min/case (about 1 h at ~180 cases); Lakeville load 15 min; stop time = 30 min default, scaled by cases (e.g. 10 min + 0.3 min/case, 15–60 min); end of day back at Fall River (confirm).
+- Which invoices load at Fall River vs Lakeville isn't in the sheet (the manifests show FR/LV). Until known, count all cases toward the Fall River load time; ask Brandon.
+- Drive time: straight-line miles × 1.3 at about 35 mph (free, no API); Google Maps still gives real times.
+- Rules: store receiving days (skip, flag), receiving windows (arrive inside; wait if early; flag if it can't fit), no-send drivers (the truck's crew is on `trucks/<code>`.crew or the sheet's truck heading), call-ahead stays a note. Heuristic: assign by nearest/cheapest insertion with time windows, then 2-opt per truck keeping windows valid. Show planned arrival times on the day view and in Copy stop list, plus anything that didn't fit.
+
 ## Then, with Brandon, in order
 0. **v36 store preferences:** fill in a few real stores on the Route Board (hours, call ahead, no-send drivers, extras), upload a run for one, check the review warnings and the phone banner/tap-to-call.
 1. **Fix what Brandon found testing** (v33–v35 passed a demo test, not tested at work yet). Ask for results first:
