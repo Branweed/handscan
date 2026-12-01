@@ -19,6 +19,8 @@ await r.goto(C.BASE+'routes.html');await r.waitForTimeout(1500);
 await r.click('button:has-text("Add from sheet")');await paste(r,html(76,12));
 console.log('INFO:',await r.locator('dialog .meta').nth(1).innerText());
 console.log('ROWS:',await r.locator('dialog .draft').count(),'| chips:',(await r.locator('dialog .draft .chips').allInnerTexts()).join(' / '));
+console.log('ASK:',(await r.locator('dialog .ask').allInnerTexts()).join(' / '));
+while(await r.locator('dialog .ask.bad button:has-text("new store")').count())await r.locator('dialog .ask.bad button:has-text("new store")').first().click();
 await r.click('dialog button.primary');await r.waitForTimeout(800);
 const get=()=>r.evaluate(k=>Object.values(JSON.parse(localStorage.getItem(k)).routes.stops).filter(s=>/^Sheet/.test(s.name)).map(s=>[s.name,s.invoiceNo,s.day,s.truck,s.order,s.cases,s.origin,s.status,s.bulk].join(',')).sort(),KEY);
 console.log('STOPS:',JSON.stringify(await get()));

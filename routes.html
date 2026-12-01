@@ -58,6 +58,9 @@ label.f>textarea{margin-top:4px}
 .drop b{display:block;font-size:17px;margin-bottom:4px}
 .draft{border:1px solid var(--line);border-radius:12px;padding:12px}
 .draft.off{opacity:.55}
+.ask{margin:8px 0;padding:8px 10px;border-radius:10px;background:var(--soft,#f3f4f6);display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.ask.bad{outline:2px solid #e0a100}
+.ask button.picked{outline:2px solid currentColor;font-weight:700}
 .dgrid{display:grid;grid-template-columns:1.2fr 1fr 1.7fr .8fr 1fr;gap:8px;margin-top:8px}
 @media (max-width:900px){.dgrid,.grid2{grid-template-columns:1fr 1fr}}
 @media (max-width:560px){.dgrid,.grid2{grid-template-columns:1fr}}
@@ -74,7 +77,7 @@ pre.raw{white-space:pre-wrap;font-size:12px;max-height:240px;overflow:auto;backg
 <main id="app"><div class="empty">Loading…</div></main>
 <dialog id="dlg"></dialog>
 <script type="module">
-import { h, swap, uid, friendlyError, ORIGINS, buyerKey, fmtDate, DAY_SHORT, fmtWindow, recvDaysText, receivesOn, personKey, sheetGrid, parseSheet, normName, fmtClock, routeTimes, planRoutes, planCfg, PLAN_DEFAULTS, hhmm, clockOf } from "./shared.js";
+import { h, swap, uid, friendlyError, ORIGINS, buyerKey, fmtDate, DAY_SHORT, fmtWindow, recvDaysText, receivesOn, personKey, sheetGrid, parseSheet, normName, suggestBuyers, fmtClock, routeTimes, planRoutes, planCfg, PLAN_DEFAULTS, hhmm, clockOf } from "./shared.js";
 import { createStore } from "./store.js";
 import * as P from "./manifest-parser.js";
 
@@ -184,7 +187,6 @@ function render() {
 function boardView() {
   const today = iso(new Date()), thisWeek = iso(R.week) === iso(mondayOf(new Date()));
   const days = [0, 1, 2, 3, 4].map(i => iso(addDays(R.week, i)));
-  for (const i of [5, 6]) { const d = iso(addDays(R.week, i)); if (dayStops(d).length) days.push(d); }
   const cols = [column("", "Unscheduled", R.stops.filter(s => !s.day).sort(byCreated), false),
     ...days.map(d => column(d, dayLabel(d), dayStops(d).sort((a, b) => String(a.truck || "~").localeCompare(String(b.truck || "~")) || byOrder(a, b)), d === today))];
   return h("div", null,
@@ -493,7 +495,7 @@ function editStop(id) {
 
 // Store preferences: receiving days and hours, call ahead, drivers to keep away, and any other preference the office wants.
 function prefForm(b) {
-  const days = new Set(b.recvDays || []), dayBoxes = [1, 2, 3, 4, 5, 6, 0].map(d => {
+  const days = new Set(b.recvDays || []), dayBoxes = [1, 2, 3, 4, 5].map(d => {
     const c = h("input", { type: "checkbox", checked: days.has(d) }); c.dataset.d = d;
     return h("label", { class: "chk" }, c, DAY_SHORT[d]);
   });
@@ -782,14 +784,15 @@ function openSheet() {
   let drafts = [];
   const list = h("div", { style: { display: "flex", flexDirection: "column", gap: "8px" } }), msg = h("div", { class: "err" }), info = h("div", { class: "meta" });
   const addBtn = h("button", { class: "primary", type: "button", onclick: () => save() }, "Add to board");
-  const buyerByName = n => Object.entries(R.buyers).find(([k, b]) => !k.startsWith("_") && b.name && normName(b.name) === normName(n));
+  const buyerByName = n => Object.entries(R.buyers).find(([k, b]) => !k.startsWith("_") && ((b.name && normName(b.name) === normName(n)) || (b.apexName && normName(b.apexName) === normName(n))));
   function read(text, html) {
     const rows = parseSheet(sheetGrid(text, html), R.week.getFullYear());
     const seen = new Set(drafts.map(d => invKey(d.invoiceNo)));
     for (const x of rows) {
       if (seen.has(invKey(x.invoiceNo))) continue; seen.add(invKey(x.invoiceNo));
       const old = R.stops.find(s => s.invoiceNo && invKey(s.invoiceNo) === invKey(x.invoiceNo)), b = buyerByName(x.name);
-      drafts.push({ ...x, use: true, origin: x.origin || (old && old.origin) || "FR", colored: !!x.origin, oldId: old ? old.id : "", known: !!b, cases: x.cases ?? "" });
+      drafts.push({ ...x, use: true, origin: x.origin || (old && old.origin) || "FR", colored: !!x.origin, oldId: old ? old.id : "", known: !!b, cases: x.cases ?? "",
+        sugg: b || old ? [] : suggestBuyers(x.name, R.buyers), pick: "" });   // pick: buyer key, "new", or "" (not answered yet)
     }
     const colored = rows.some(x => x.origin);
     info.textContent = rows.length ? `Read ${rows.length} invoice${rows.length === 1 ? "" : "s"}.` + (colored ? " FR/LV taken from the cell colors." : " No cell colors came through, so check FR/LV (set to FR).")
@@ -802,10 +805,25 @@ function openSheet() {
     return h("div", { class: "draft" + (d.use ? "" : " off") },
       h("div", { class: "rb" },
         h("label", { class: "chk" }, h("input", { type: "checkbox", checked: d.use, onchange: e => { d.use = e.target.checked; redraw(); } }), h("b", null, d.name + " · " + d.invoiceNo)),
-        h("span", { class: "chips" }, d.oldId ? chip("On the board: will update") : null, d.known ? chip("Known store") : chip("New store: add address later", "bad"),
+        h("span", { class: "chips" }, d.oldId ? chip("On the board: will update") : null, d.known ? chip("Known store") : d.pick && d.pick !== "new" ? chip("Matched") : d.pick === "new" ? chip("New store: add address later", "bad") : null,
           d.bulk ? chip("bulk") : null, d.status ? chip(d.status) : null)),
+      askRow(d),
       h("div", { class: "dgrid" }, lab("Store", bind("name")), lab("Day", bind("day", { type: "date" })), lab("Truck", bind("truck", { list: "trucklist", style: "text-transform:uppercase" })),
         lab("Cases", bind("cases", { type: "number", min: "0" })), lab("Loads at", org)));
+  }
+  // Store not found by name: ask which store it is instead of making a new one.
+  function askRow(d) {
+    if (d.known || d.oldId) return null;
+    const pickBtn = (val, label, cls) => h("button", { type: "button", class: "small" + (d.pick === val ? " picked" : ""), onclick: () => { d.pick = val; redraw(); } }, label);
+    const nm = b => b.name + (cityOf(b.address) ? " (" + cityOf(b.address) + ")" : "");
+    const top = d.sugg[0], rest = d.sugg.slice(1);
+    const other = h("select", { onchange: e => { if (e.target.value) { d.pick = e.target.value; redraw(); } } },
+      h("option", { value: "" }, rest.length ? "Or another store…" : "Pick another store…"),
+      (rest.length ? rest : Object.entries(R.buyers).filter(([k, b]) => !k.startsWith("_") && b && b.name).sort((a, b) => a[1].name.localeCompare(b[1].name)).map(([key, b]) => ({ key, b })))
+        .map(x => h("option", { value: x.key, selected: d.pick === x.key }, nm(x.b))));
+    return h("div", { class: "ask" + (d.pick ? "" : " bad") },
+      top ? [h("b", null, `Did you mean "${nm(top.b)}"?`), " ", pickBtn(top.key, "Yes"), " "] : h("b", null, `"${d.name}" isn't a known store. `),
+      other, " ", pickBtn("new", "No, it's a new store"));
   }
   function redraw() {
     list.replaceChildren(...drafts.map(row));
@@ -814,6 +832,8 @@ function openSheet() {
   }
   async function save() {
     const use = drafts.filter(d => d.use && String(d.name).trim());
+    const open = use.filter(d => !d.known && !d.oldId && !d.pick);
+    if (open.length) { msg.textContent = `Answer "Did you mean…" for ${open.map(d => d.name).join(", ")} first (or untick it).`; return; }
     addBtn.disabled = true; addBtn.textContent = "Adding…"; msg.textContent = "";
     let added = 0, updated = 0; const ord = {};
     const order = (day, truck) => { if (!day) return 0; const k = day + "|" + truck; return ord[k] = Math.max(ord[k] ?? -1, nextOrder(day, truck) - 1) + 1; };
@@ -827,7 +847,7 @@ function openSheet() {
           if ((old.day || "") !== day || (old.truck || "") !== truck) patch.order = order(day, truck);
           await R.store.updateRouteStop(old.id, patch); updated++; continue;
         }
-        const name = String(d.name).trim(), hit = buyerByName(name);
+        const name = String(d.name).trim(), hit = d.pick && d.pick !== "new" && R.buyers[d.pick] ? [d.pick, R.buyers[d.pick]] : buyerByName(name);
         let key, b;
         if (hit) [key, b] = hit; else { key = buyerKey("", name); b = { name }; await R.store.saveBuyer(key, { name, license: "" }); R.buyers[key] ||= b; }
         await R.store.addRouteStop({ buyerKey: key, name: b.name || name, license: b.license || "", address: b.address || "", invoiceNo: d.invoiceNo,

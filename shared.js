@@ -232,13 +232,14 @@ export function fmtWindow(b) {
   const f = fmtClock(b && b.winFrom), t = fmtClock(b && b.winTo);
   return f && t ? `${f}–${t}` : f ? `after ${f}` : t ? `before ${t}` : "";
 }
+// Deliveries only run Mon–Fri, so Sat/Sun are never shown; all five weekdays = any day.
 export const recvDaysText = b => {
-  const d = ((b && b.recvDays) || []).slice().sort((x, y) => ((x + 6) % 7) - ((y + 6) % 7));
-  return d.length && d.length < 7 ? d.map(x => DAY_SHORT[x]).join(", ") : "";
+  const d = ((b && b.recvDays) || []).filter(x => x >= 1 && x <= 5).sort((x, y) => x - y);
+  return d.length && d.length < 5 ? d.map(x => DAY_SHORT[x]).join(", ") : "";
 };
 // Does the store take deliveries on this date ("YYYY-MM-DD")? true when no days are set.
 export function receivesOn(b, isoDay) {
-  const d = (b && b.recvDays) || [];
+  const d = ((b && b.recvDays) || []).filter(x => x >= 1 && x <= 5);   // no weekend deliveries
   if (!d.length || !isoDay) return true;
   const [y, m, dd] = isoDay.split("-").map(Number);
   return d.includes(new Date(y, m - 1, dd).getDay());
@@ -355,6 +356,28 @@ export function parseSheet(grid, year = new Date().getFullYear()) {
   return out;
 }
 export const normName = s => String(s || "").toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").trim();
+
+// "Did you mean …?" for a store name from the transport sheet that matches no buyer exactly.
+// Scores each buyer on shared words in its name, Apex name and town (word starts count too: "Bud's" ~ "buds goods").
+const STOPW = new Set(["the", "and", "of", "co", "llc", "inc", "dba", "cannabis", "company", "dispensary", "ma", "corp"]);
+const words = s => normName(s).replace(/(\w)s\b/g, "$1").split(" ").filter(w => w && !STOPW.has(w));
+export function suggestBuyers(name, buyers, max = 5) {
+  const q = words(name); if (!q.length) return [];
+  const out = [];
+  for (const [k, b] of Object.entries(buyers || {})) {
+    if (k.startsWith("_") || !b || !b.name) continue;
+    const w = new Set([...words(b.name), ...words(b.apexName), ...words((String(b.address || "").split(",").slice(-2, -1)[0]) || "")]);
+    let hit = 0;
+    for (const x of q) {
+      if (w.has(x)) { hit += 1; continue; }
+      if ([...w].some(y => (y.length > 2 && x.startsWith(y)) || (x.length > 2 && y.startsWith(x)))) hit += 0.6;
+    }
+    if (!hit) continue;
+    const score = hit / q.length + hit / Math.max(words(b.name).length, 1) * 0.3;
+    out.push({ key: k, b, score });
+  }
+  return out.sort((x, y) => y.score - x.score).filter(x => x.score >= 0.5).slice(0, max);
+}
 
 // ---- Route planning (Route Board "Plan routes") ----
 // Day per truck: leave Fall River at `start` after loading the FR invoices, drive to Lakeville and load the LV ones

@@ -22,7 +22,7 @@ Repo is public: no passwords, driver names or employee IDs here.
 ## Route Board (routes.html)
 - Office page for Brian, linked from the Office tabs ("Route Board"). Same admin sign-in; not a phone page.
 - Add invoices: Apex invoice PDFs (read by `parseManifestFile`, then `readInvoice` in routes.html for Buyer/Ship To/License/Invoice #/Delivery date), pasted email text, .eml, or by hand. Review before adding.
-- Week board: Unscheduled + Mon–Fri (Sat/Sun only if used); drag cards to days. A card dropped on a one-truck day joins that truck.
+- Week board: Unscheduled + Mon–Fri. **No weekend deliveries ever** (v41): no Sat/Sun column or receiving-day boxes; `recvDaysText`/`receivesOn` ignore Sat/Sun (Apex data may still hold them); drag cards to days. A card dropped on a one-truck day joins that truck.
 - Day view: per-truck tabs, stop list with ▲▼, Suggest stop order (nearest + 2-opt, straight-line), Open in Google Maps (9 waypoints per link, splits into parts), Copy stop list, OpenStreetMap map via Leaflet (jsdelivr), drag a pin to fix a location.
 - Addresses are looked up with OpenStreetMap Nominatim (1/s, saved on the buyer; ", MA" added; falls back to the town).
 - Firestore (office-only rules): `buyers/{license}` { name, license, address, lat, lng, geo, notes (office), driverNote }, `buyers/_start` (where trucks leave from), `routeStops/{id}` { buyerKey, name, license, address, invoiceNo, day, truck, order }. Watches the last 90 days.
@@ -43,7 +43,7 @@ Repo is public: no passwords, driver names or employee IDs here.
 - Not testable here; syntax-checked only. Goal: a tag through plastic in 1–2 s. Brandon timed v31 at ~3 s or more, depending on angle and focus; the Pickup Board scanner (visual-shopping-list `app.js`, plain `det.detect(video)` at 720p, 4 retail formats) felt much faster, so v35 borrows that. If still slow, next ideas: 720p instead of 1080p for the untouched frames, drop Code 39, skip the contrast pass on phones where `bcs-favor` is full.
 
 ## Publishing
-- Edit, bump `VERSION` in `sw.js` (now `manifest-check-v40`), push. Rule changes also go in the Firebase console.
+- Edit, bump `VERSION` in `sw.js` (now `manifest-check-v41`), push. Rule changes also go in the Firebase console.
 - Demo mode: apiKey starting with "PASTE" in `shared.js`.
 - Claude can't type passwords or create accounts.
 
@@ -54,7 +54,7 @@ Repo is public: no passwords, driver names or employee IDs here.
 - Dec 1 (v36): `tests/p_prefs.js` passed: chips, editor save, wrong-day chip, review line + Mon warning, run carries only driver-facing prefs, phone banner + call button, no console errors. Barred-driver warning checked in node only (CSV uploads have no crew). `b_flow.js` times out on v35 too: its hard-coded 2026-10-27 no longer matches the demo plan (seeded on this week's Tuesday); fix the test dates.
 
 ## Done Dec 1 (v39)
-- `bash tests/run.sh` runs every demo test (makes `/tmp/hs-copy`, serves it with `tests/serve.js`, PASS/FAIL, logs in `/tmp/hs-logs`). All 11 pass. b_flow now uses this week's Tuesday.
+- `bash tests/run.sh` runs every demo test (makes `/tmp/hs-copy`, serves it with `tests/serve.js`, PASS/FAIL, logs in `/tmp/hs-logs`). All 13 pass (v41). b_flow now uses this week's Tuesday.
 - Scanner A/B: open the app once with `?scan=fast` (remembered; `?scan=normal` turns it off): untouched frames go to the reader at 720p, camera stays 1080p. Title shows ⚡ when on. Default unchanged.
 - Route Board invoice review: "Copy text" button on "Text read from the file".
 - **Add from sheet failed at work** (Brandon: "attempted to read and failed", details unknown). v39 now shows the error, puts the pasted text in the box when nothing is read, and has "Copy paste for Claude" (text + HTML). Waiting on that paste to fix the parser.
@@ -78,7 +78,8 @@ Repo is public: no passwords, driver names or employee IDs here.
 - Kept 523 active buyers (ordered before, or stage Active/First Order/Occasional). Saved 530 writes → 520 `buyers` docs (key = license, or name): name, license, address, lat/lng (`geo: "apex"`), `apexName`, `apexGroup`, Receiving notes in office `notes` ("From Apex: …"), and `parseRecv` (shared.js) → `recvDays`/`winFrom`/`winTo`/`callAhead` with `prefSrc: "apex"`. Fill-empty-only. Script: `tests/apex_import.js` (runs in the Route Board tab with `window.__apex`).
 - Moving data between tabs: window.open replaced the Apex tab (lost data); `navigator.clipboard.writeText` was denied; worked: textarea + `execCommand("copy")` on a real click in Apex, then **Brandon** pressed Ctrl+V in a paste box on the Route Board (the pane blocks Claude's Ctrl+V).
 - The 7 name-only stores from the first transport paste (`n-bud-s-goods-*`, `n-hidden-wonders`, `n-smyth-pure-*`, `n-local-calyx`) got their Apex data. Local / Calyx = Calyx Peak dba Local Cannabis Co, Swampscott (Brandon confirmed). Bud's Goods Lakeville is its own store (MP281507).
-- Not done: future sheet pastes only match stores by exact name, so new sheet names won't find their Apex store. Next: match on `apexName` / town words.
+- Sheet paste store matching (v41): exact `name` or `apexName`; otherwise the review asks **"Did you mean <store (town)>?"** (`suggestBuyers` in shared.js: shared words in name/apexName/town, partial word starts) with Yes / another store / "No, it's a new store". Add is blocked until each is answered. No more silent new stores. Test: `tests/s_didyoumean.js`.
+- "Refresh from Apex" button: Brandon asked why; explained (re-pull new stores / changed hours). Not built unless he wants it.
 
 ## Next build (Brandon asked Dec 1): route sheet with map + directions
 Ideas agreed in chat; build in this order (all free):

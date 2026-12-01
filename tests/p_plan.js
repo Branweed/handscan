@@ -16,6 +16,8 @@ await r.goto(BASE+'admin.html');await r.waitForTimeout(1200);await r.goto(BASE+'
 await r.click('button:has-text("Add from sheet")');
 await r.locator('dialog textarea').evaluate((el,h)=>{const dt=new DataTransfer();dt.setData('text/html',h);dt.setData('text/plain','x');el.dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt,bubbles:true,cancelable:true}));},block);
 await r.waitForTimeout(300);console.log('PASTE:',await r.locator('dialog .meta').nth(1).innerText(),'| rows',await r.locator('dialog .draft').count());
+console.log('ASK:',(await r.locator('dialog .ask').allInnerTexts()).join(' / '));
+while(await r.locator('dialog .ask.bad button:has-text("new store")').count())await r.locator('dialog .ask.bad button:has-text("new store")').first().click();
 await r.click('dialog button.primary');await r.waitForTimeout(800);
 await r.evaluate(([k,S])=>{const st=JSON.parse(localStorage.getItem(k));for(const b of Object.values(st.routes.buyers)){const x=S[b.name];if(x)Object.assign(b,{lat:x[0],lng:x[1],address:b.name+', MA',...x[2]});}
   st.trucks={...(st.trucks||{}),W99:{code:'W99',plates:[],crew:[{name:'Demo Driver'}]},BW:{code:'BW',plates:[],crew:[{name:'Other Person'}]}};localStorage.setItem(k,JSON.stringify(st));},[KEY,SPOTS]);
