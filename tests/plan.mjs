@@ -1,9 +1,10 @@
 import fs from 'fs';
-import { stopSets, buyerKey } from '/home/claude/handscan/shared.js';
+import { stopSets, buyerKey, driverPrefs } from '/home/claude/handscan/shared.js';
 const src=fs.readFileSync('/home/claude/handscan/admin.html','utf8');
 const grab=n=>{let i=src.indexOf('async function '+n+'(');if(i<0)i=src.indexOf('function '+n+'(');let d=0,j=src.indexOf('{',i);for(let k=j;;k++){if(src[k]==='{')d++;else if(src[k]==='}'&&--d===0)return src.slice(i,k+1);}};
-const A={};const body=grab('applyPlan')+'\n'+grab('markPlanSent')+'\nreturn {applyPlan,markPlanSent};';
-const {applyPlan,markPlanSent}=new Function('A','stopSets','buyerKey',body)(A,stopSets,buyerKey);
+const PK=src.match(/const PREF_KEYS = [^;]*;/)[0];
+const A={};const body=PK+'\n'+grab('applyPlan')+'\n'+grab('markPlanSent')+'\nreturn {applyPlan,markPlanSent};';
+const {applyPlan,markPlanSent}=new Function('A','stopSets','buyerKey','driverPrefs',body)(A,stopSets,buyerKey,driverPrefs);
 const upd=[];A.store={updateRouteStop:async(id,p)=>upd.push([id,p])};
 A.buyers={'LIC-1':{driverNote:'Back door'}};A.manifests=[{id:'old'}];
 A.routeStops=[
