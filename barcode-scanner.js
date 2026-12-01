@@ -109,9 +109,29 @@ async function zxingReader(formats, url) {
 // gets just the middle of the picture at full sharpness, and again with the contrast stretched.
 const prepCanvas = document.createElement("canvas");
 const prepCtx = prepCanvas.getContext("2d", { willReadFrequently: true });
+// Work-test switch: open the app once with ?scan=fast (remembered on the phone; ?scan=normal turns it off).
+// Fast = the untouched frames go to the reader at 720p instead of 1080p. The camera stays 1080p,
+// so the crop/tight/boost views keep their sharpness.
+const FAST = (() => {
+  try {
+    const q = new URLSearchParams(location.search).get("scan");
+    if (q === "fast") localStorage.setItem("bcs-fast", "1");
+    else if (q === "normal") localStorage.removeItem("bcs-fast");
+    return localStorage.getItem("bcs-fast") === "1";
+  } catch (e) { return false; }
+})();
+const fastCanvas = document.createElement("canvas");
+const fastCtx = fastCanvas.getContext("2d", { willReadFrequently: true });
 function prepFrame(video, mode) {
   const w = video.videoWidth, h = video.videoHeight;
-  if (!w || !h || mode === "full") return video;
+  if (!w || !h) return video;
+  if (mode === "full") {
+    if (!FAST || Math.min(w, h) <= 720) return video;
+    const sc = 720 / Math.min(w, h);
+    fastCanvas.width = Math.round(w * sc); fastCanvas.height = Math.round(h * sc);
+    fastCtx.drawImage(video, 0, 0, fastCanvas.width, fastCanvas.height);
+    return fastCanvas;
+  }
   // "tight" = just the middle of the aim box, enlarged up to 2.5×: tags far from the camera have bars too thin
   // to read at normal size, and enlarging them smoothly is often enough.
   const f = mode === "tight" ? 0.5 : 0.8;
@@ -285,7 +305,7 @@ export function scanBarcode(opts = {}) {
     const fileIn = el("input", { type: "file", accept: "image/*", capture: "environment", hidden: true, onchange: () => fromPhoto(fileIn.files && fileIn.files[0]) });
     const doneBtn = el("button", { class: "bcs-btn primary", type: "button", onclick: () => finish(null) }, o.continuous ? "Done" : "Close");
     const scrim = el("div", { class: "bcs-scrim", role: "dialog", "aria-modal": "true", "aria-label": o.title },
-      el("div", { class: "bcs-top" }, el("b", {}, o.title), zoomBtn, torchBtn),
+      el("div", { class: "bcs-top" }, el("b", {}, o.title + (FAST ? " ⚡" : "")), zoomBtn, torchBtn),
       el("div", { class: "bcs-view", onclick: tapFocus }, video, aim, el("div", { class: "bcs-line" })),
       msg, tip,
       o.allowManual ? el("div", { class: "bcs-row" }, manual, el("button", { class: "bcs-btn", type: "button", onclick: typed }, "Use")) : null,

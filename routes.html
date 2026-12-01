@@ -638,7 +638,9 @@ function openAdd() {
           d.failed ? chip("Couldn't read it. Fill it in", "bad") : null)),
       h("div", { class: "dgrid" }, lab("Buyer", bind("name")), lab("License", bind("license", { style: "text-transform:uppercase" })),
         lab("Street address", bind("address")), lab("Invoice #", bind("invoiceNo")), lab("Delivery day (optional)", bind("day", { type: "date" }))),
-      d.raw ? h("details", null, h("summary", { class: "meta" }, "Text read from the file"), h("pre", { class: "raw" }, d.raw.slice(0, 5000))) : null);
+      d.raw ? h("details", null, h("summary", { class: "meta" }, "Text read from the file"),
+        h("button", { type: "button", class: "small", onclick: async () => { try { await navigator.clipboard.writeText(d.raw); flash("Copied. Paste it in the chat with Claude."); } catch (e) { flash("Copy was blocked: select the text and press Ctrl+C."); } } }, "Copy text"),
+        h("pre", { class: "raw" }, d.raw.slice(0, 5000))) : null);
   }
   function redraw() {
     list.replaceChildren(...drafts.map(row));
@@ -835,13 +837,23 @@ function openSheet() {
       closeDialog(); flash([added ? `Added ${added}` : "", updated ? `updated ${updated}` : ""].filter(Boolean).join(", ") + " from the sheet.");
     } catch (e) { msg.textContent = friendlyError(e); redraw(); }
   }
+  let last = null;   // the last paste, so Brandon can send it to Claude when a line isn't read
+  const tryRead = (text, html) => {
+    last = { text: text || "", html: html || "" }; msg.textContent = ""; copyBtn.hidden = false;
+    let n = drafts.length;
+    try { read(text, html); } catch (err) { msg.textContent = "Couldn't read that paste (" + (err && err.message || err) + "). Click \"Copy paste for Claude\" and paste it in the chat."; console.error(err); return; }
+    if (drafts.length === n) { box.value = text || ""; msg.textContent = "Nothing new read. The pasted text is in the box above; fix it and click Read typed text, or click \"Copy paste for Claude\" and paste it in the chat."; }
+  };
+  const copyBtn = h("button", { type: "button", hidden: true, onclick: async () => {
+    const t = "HANDSCAN PASTE\n--- text ---\n" + last.text + "\n--- html (" + last.html.length + " chars) ---\n" + last.html.slice(0, 60000);
+    try { await navigator.clipboard.writeText(t); flash("Copied. Paste it in the chat with Claude."); } catch (e) { box.value = t; box.select(); msg.textContent = "Copy was blocked: the text is in the box, press Ctrl+C."; } } }, "Copy paste for Claude");
   const box = h("textarea", { rows: 4, placeholder: "Click here and paste (Ctrl+V) the cells you copied from the transport sheet",
-    onpaste: e => { const cd = e.clipboardData; if (!cd) return; e.preventDefault(); read(cd.getData("text/plain"), cd.getData("text/html")); } });
+    onpaste: e => { const cd = e.clipboardData; if (!cd) return; e.preventDefault(); tryRead(cd.getData("text/plain"), cd.getData("text/html")); } });
   openDialog(h("div", { class: "dbody" },
     h("h2", { class: "title" }, "Add from sheet"),
     h("p", { class: "meta" }, "Select the day columns (headings and truck lines included), or a block with no day heading (those go to Unscheduled, ready for Plan routes), copy, then paste here. Works from the transport Doc or a Sheet. Nothing there is changed."),
     box,
-    h("div", { class: "btns" }, h("button", { type: "button", onclick: () => { if (box.value.trim()) { read(box.value, ""); box.value = ""; } } }, "Read typed text")),
+    h("div", { class: "btns" }, h("button", { type: "button", onclick: () => { const t = box.value; if (t.trim()) { box.value = ""; tryRead(t, ""); } } }, "Read typed text"), copyBtn),
     info, truckList(), list, msg,
     h("div", { class: "btns" }, addBtn, h("button", { type: "button", onclick: closeDialog }, "Cancel"))));
   redraw();

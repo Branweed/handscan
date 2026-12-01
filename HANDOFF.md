@@ -43,7 +43,7 @@ Repo is public: no passwords, driver names or employee IDs here.
 - Not testable here; syntax-checked only. Goal: a tag through plastic in 1–2 s. Brandon timed v31 at ~3 s or more, depending on angle and focus; the Pickup Board scanner (visual-shopping-list `app.js`, plain `det.detect(video)` at 720p, 4 retail formats) felt much faster, so v35 borrows that. If still slow, next ideas: 720p instead of 1080p for the untouched frames, drop Code 39, skip the contrast pass on phones where `bcs-favor` is full.
 
 ## Publishing
-- Edit, bump `VERSION` in `sw.js` (now `manifest-check-v38`), push. Rule changes also go in the Firebase console.
+- Edit, bump `VERSION` in `sw.js` (now `manifest-check-v39`), push. Rule changes also go in the Firebase console.
 - Demo mode: apiKey starting with "PASTE" in `shared.js`.
 - Claude can't type passwords or create accounts.
 
@@ -53,11 +53,11 @@ Repo is public: no passwords, driver names or employee IDs here.
 - Not testable here: real camera speed, real PDFs, Firebase. No bugs found, so still v35.
 - Dec 1 (v36): `tests/p_prefs.js` passed: chips, editor save, wrong-day chip, review line + Mon warning, run carries only driver-facing prefs, phone banner + call button, no console errors. Barred-driver warning checked in node only (CSV uploads have no crew). `b_flow.js` times out on v35 too: its hard-coded 2026-10-27 no longer matches the demo plan (seeded on this week's Tuesday); fix the test dates.
 
-## Solo plan (no Brandon needed; do this first)
-1. **One-command tests:** add `tests/run.sh` that makes the demo copy, serves it, runs every script and prints PASS/FAIL. Check it works.
-2. **Scanner A/B for work testing:** a hidden switch (e.g. `?scan=fast` in the URL, remembered) that reads untouched frames at 720p instead of 1080p. Default stays as v35. Check frame order with `tests/mode.js`; bump `VERSION`.
-3. **Invoice prep:** make sure the Route Board's "Text read from the file" has a Copy button so Brandon can paste it easily; add it if missing.
-Push after each item, then update this file and hand off.
+## Done Dec 1 (v39)
+- `bash tests/run.sh` runs every demo test (makes `/tmp/hs-copy`, serves it with `tests/serve.js`, PASS/FAIL, logs in `/tmp/hs-logs`). All 11 pass. b_flow now uses this week's Tuesday.
+- Scanner A/B: open the app once with `?scan=fast` (remembered; `?scan=normal` turns it off): untouched frames go to the reader at 720p, camera stays 1080p. Title shows ⚡ when on. Default unchanged.
+- Route Board invoice review: "Copy text" button on "Text read from the file".
+- **Add from sheet failed at work** (Brandon: "attempted to read and failed", details unknown). v39 now shows the error, puts the pasted text in the box when nothing is read, and has "Copy paste for Claude" (text + HTML). Waiting on that paste to fix the parser.
 
 ## Add from sheet (v37, built Dec 1)
 - Route Board button "Add from sheet": Brandon copies cells from the work "Transport Schedule LIVE" sheet and pastes. The paste reads the clipboard's HTML table, so **cell colors come through: blue = FR, green = LV** (`colorOrigin`, pastel fills too); plain/typed text defaults to FR with a picker per row.
@@ -74,7 +74,8 @@ Push after each item, then update this file and hand off.
 - Known: insertion packs nearby stops onto as few truck-days as fit (empty truck-days are fine); no real drive times.
 
 ## Then, with Brandon, in order
-0. **v38 paste + Plan routes:** at work, copy the undated lower-right block from the transport Doc, paste on the Route Board (check FR/LV per line), add addresses for new stores, then Plan routes and check the days/trucks/times make sense. Also paste a whole day column. Check FR/LV came from the colors, cases/trucks/days right, then paste again and confirm it updates rather than duplicates. Tell Claude any line it missed (copy the text).
+0. **Get the failed transport paste:** paste again on v39 (hard refresh), click "Copy paste for Claude", paste it in the chat; fix `parseSheet`/`sheetGrid` from it and add it to `tests/docs_paste.js` (strip names if needed).
+0a. **v38 paste + Plan routes:** at work, copy the undated lower-right block from the transport Doc, paste on the Route Board (check FR/LV per line), add addresses for new stores, then Plan routes and check the days/trucks/times make sense. Also paste a whole day column. Check FR/LV came from the colors, cases/trucks/days right, then paste again and confirm it updates rather than duplicates. Tell Claude any line it missed (copy the text).
 0b. **v36 store preferences:** fill in a few real stores on the Route Board (hours, call ahead, no-send drivers, extras), upload a run for one, check the review warnings and the phone banner/tap-to-call.
 1. **Fix what Brandon found testing** (v33–v35 passed a demo test, not tested at work yet). Ask for results first:
    - v35 scanner: time a tag through plastic (goal 1–2 s; was ~3 s), far tags with 3–5× zoom, tap to focus, multi-tag photos. Does any tag type stop reading (QR, older Code 39)? Too dark (glare exposure)?
