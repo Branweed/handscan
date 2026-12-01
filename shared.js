@@ -265,7 +265,7 @@ export const telHref = p => "tel:" + String(p || "").replace(/[^\d+]/g, "");
 // then one line per invoice: "<store> [bulk] <5-digit invoice> pull <n>x [cases] [status]". Blue = Fall River, green = Lakeville.
 export const SHEET_TRUCKS = { "berry white": "BW", "white widow": "WW" };
 const DOW = /^(MON|TUE|WED|THU|FRI|SAT|SUN)[A-Z]*\.?\s+(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/i;
-const INV = /^(.+?)\s+(?:(bulk)\s+)?#?(\d{5})\s+pull\s+(\d+)\s*x\b\s*(?:(\d+)\b)?\s*(?:cases?\b)?\s*(.*)$/i;
+const INV = /^(.+?)\s+(?:(bulk)\s+)?#?(\d{5})(?!\d)(.*)$/i;
 export function colorOrigin(c) {
   const s = String(c || "").trim().toLowerCase(); let r, g, b, m;
   if ((m = s.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/))) { const x = m[1].length === 3 ? m[1].replace(/./g, "$&$&") : m[1]; [r, g, b] = [0, 2, 4].map(i => parseInt(x.slice(i, i + 2), 16)); }
@@ -276,47 +276,153 @@ export function colorOrigin(c) {
   const d = mx - mn, hue = mx === r ? 60 * (((g - b) / d) % 6) : mx === g ? 60 * ((b - r) / d + 2) : 60 * ((r - g) / d + 4), H = (hue + 360) % 360;
   return H >= 75 && H < 165 ? "LV" : H >= 165 && H < 265 ? "FR" : "";
 }
-// Clipboard -> grid. Google Sheets puts an HTML table on the clipboard (keeps colors); plain text is tab-separated.
+// Clipboard -> grid. Google Sheets/Docs put HTML on the clipboard (keeps colors); plain text is tab-separated.
+// Each cell gets lines [{ text, bg, fg }]: a Docs table cell holds many lines, each with its own highlight (blue FR / green LV).
+const BLOCK = /^(P|DIV|LI|H[1-6]|TR|TABLE|TBODY|UL|OL)$/;
+function cellLines(el) {
+  const lines = [], st = n => (n && n.getAttribute && n.getAttribute("style")) || "";
+  let cur = null;
+  const flush = () => { if (cur && cur.text.trim()) { const pick = m => Object.entries(m).sort((x, y) => (!!colorOrigin(y[0]) - !!colorOrigin(x[0])) || y[1] - x[1])[0]; cur.bg = (pick(cur.bgs) || [""])[0]; cur.fg = (pick(cur.fgs) || [""])[0]; delete cur.bgs; delete cur.fgs; lines.push(cur); } cur = null; };
+  const add = (t, node) => {
+    cur ||= { text: "", bgs: {}, fgs: {} }; cur.text += t;
+    let bg = "", fg = "";
+    for (let n = node.parentNode; n && n !== el.parentNode; n = n.parentNode) {
+      const s = st(n);
+      if (!bg) { const m = s.match(/background(?:-color)?\s*:\s*([^;]+)/i); if (m && !/transparent/i.test(m[1])) bg = m[1].trim(); else if (n.getAttribute && n.getAttribute("bgcolor")) bg = n.getAttribute("bgcolor"); }
+      if (!fg) { const m = s.match(/(?:^|;)\s*color\s*:\s*([^;]+)/i); if (m) fg = m[1].trim(); else if (n.tagName === "FONT" && n.color) fg = n.color; }
+      if (n === el) break;
+    }
+    const k = t.replace(/\s/g, "").length; if (bg) cur.bgs[bg] = (cur.bgs[bg] || 0) + k; if (fg) cur.fgs[fg] = (cur.fgs[fg] || 0) + k;
+  };
+  (function walk(n) {
+    for (const c of n.childNodes) {
+      if (c.nodeType === 3) { for (const [i, part] of c.nodeValue.split("\n").entries()) { if (i) flush(); if (part) add(part, c); } }
+      else if (c.nodeType === 1) { if (c.tagName === "BR") { flush(); continue; } const blk = BLOCK.test(c.tagName); if (blk) flush(); walk(c); if (blk) flush(); }
+    }
+  })(el);
+  flush();
+  return lines;
+}
 export function sheetGrid(text, html) {
-  if (html && /<t[dh][\s>]/i.test(html) && typeof DOMParser !== "undefined") {
+  if (html && /<(t[dh]|p|span|div)[\s>]/i.test(html) && typeof DOMParser !== "undefined") {
     const doc = new DOMParser().parseFromString(html, "text/html"), rows = [];
-    for (const tr of doc.querySelectorAll("tr")) {
+    const tds = doc.querySelectorAll("td,th");
+    if (tds.length) for (const tr of doc.querySelectorAll("tr")) {
       const row = [];
-      for (const td of tr.querySelectorAll("td,th")) {
-        const st = el => (el && el.getAttribute && el.getAttribute("style")) || "";
-        const pick = (re, ...els) => { for (const el of els) { const m = st(el).match(re); if (m) return m[1]; } return ""; };
-        const inner = td.querySelector("span,font,div");
-        td.querySelectorAll("br").forEach(br => br.replaceWith("\n"));
-        const cell = { text: td.textContent || "", bg: pick(/background(?:-color)?\s*:\s*([^;]+)/i, td, inner) || td.getAttribute("bgcolor") || "",
-          fg: pick(/(?:^|;)\s*color\s*:\s*([^;]+)/i, inner, td) || (td.querySelector("font") || {}).color || "" };
-        row.push(cell);
-        for (let k = 1; k < (+td.getAttribute("colspan") || 1); k++) row.push({ text: "", bg: "", fg: "" });
+      for (const td of tr.querySelectorAll(":scope > td, :scope > th")) {
+        const lines = cellLines(td);
+        row.push({ text: lines.map(l => l.text).join("\n"), lines });
+        for (let k = 1; k < (+td.getAttribute("colspan") || 1); k++) row.push({ text: "", lines: [] });
       }
       rows.push(row);
     }
-    if (rows.length) return rows;
+    else { const lines = cellLines(doc.body); rows.push([{ text: lines.map(l => l.text).join("\n"), lines }]); }
+    if (rows.some(r => r.some(c => c.lines.length))) return rows;
   }
   return String(text || "").replace(/\r/g, "").split("\n").map(l => l.split("\t").map(t => ({ text: t.replace(/^"|"$/g, ""), bg: "", fg: "" })));
 }
+// Lines: day headings ("MONDAY 12/07/26", maybe followed by a truck), truck headings ("W99: names", "Berry White: ...", or a bare code
+// like "YGP"), and invoices "<store> [bulk] <5-digit #> [pull <n>x [cases]] [status]". A cell with several lines (Docs) stands on its own;
+// one-line cells (Sheets) carry the day/truck down the column. "Reserved" cells are skipped.
 export function parseSheet(grid, year = new Date().getFullYear()) {
   const cols = [], out = [];
-  const colOf = c => (cols[c] ||= { day: "", truck: "", crew: [] });
   for (const row of grid) row.forEach((cell, c) => {
-    const col = colOf(c), origin = colorOrigin(cell.bg) || colorOrigin(cell.fg);
-    for (const raw of String(cell.text || "").split(/\n/)) {
-      const t = raw.replace(/\s+/g, " ").trim(); if (!t) continue;
-      let m = t.match(DOW);
-      if (m && t.replace(DOW, "").trim().length < 3) { const y = m[4] ? (m[4].length === 2 ? "20" + m[4] : m[4]) : String(year);
-        col.day = `${y}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`; col.truck = ""; col.crew = []; continue; }
-      m = t.match(/^([A-Za-z][A-Za-z0-9 ]{1,20}?)\s*:\s*(.*)$/);
+    const lines = cell.lines || String(cell.text || "").split(/\n/).map(t => ({ text: t, bg: cell.bg, fg: cell.fg }));
+    const col = lines.length > 1 ? { day: "", truck: "", crew: [], skip: false } : (cols[c] ||= { day: "", truck: "", crew: [], skip: false });
+    const truckLine = t => {
+      let m = t.match(/^([A-Za-z][A-Za-z0-9 ]{1,20}?)\s*:\s*(.*)$/);
       if (m) { const k = m[1].trim().toLowerCase(), code = SHEET_TRUCKS[k] || (/^[a-z]{1,3}\d{1,4}$/i.test(m[1].trim()) ? m[1].trim().toUpperCase() : "");
-        if (code) { col.truck = code; col.crew = m[2].split(/\s*(?:,|&|\/|\band\b)\s*/i).map(x => x.trim()).filter(Boolean); continue; } }
+        if (code) { col.truck = code; col.crew = m[2].split(/\s*(?:,|&|\/|\band\b)\s*/i).map(x => x.trim()).filter(Boolean); return true; } }
+      if (/^[A-Z]{2,4}\d{0,3}$/.test(t)) { col.truck = t; col.crew = []; return true; }
+      return false;
+    };
+    for (const ln of lines) {
+      const t = String(ln.text || "").replace(/\s+/g, " ").trim(); if (!t) continue;
+      let m = t.match(DOW);
+      if (m) { const y = m[4] ? (m[4].length === 2 ? "20" + m[4] : m[4]) : String(year), rest = t.replace(DOW, "").trim();
+        col.day = `${y}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`; col.truck = ""; col.crew = []; col.skip = false;
+        if (rest.length < 3 || truckLine(rest)) continue; }
+      if (/^reserved\b/i.test(t)) { col.skip = true; continue; }
+      if (col.skip || truckLine(t)) continue;
       m = t.match(INV);
       if (!m) continue;                                           // notes, placeholders without an invoice #
-      out.push({ day: col.day, truck: col.truck, crew: col.crew.slice(), name: m[1].trim(), bulk: !!m[2], invoiceNo: m[3], pulls: +m[4],
-        cases: m[5] ? +m[5] : null, status: (m[6] || "").trim().toLowerCase(), origin });
+      const r = m[4].replace(/^[\s*^]+/, "").match(/^(?:pull\s+(\d+)\s*x\b\s*(?:(\d+)\b)?\s*(?:cases?\b)?)?\s*(.*)$/i);
+      const origin = colorOrigin(ln.bg) || colorOrigin(ln.fg) || colorOrigin(cell.bg) || colorOrigin(cell.fg);
+      out.push({ day: col.day, truck: col.truck, crew: col.crew.slice(), name: m[1].trim(), bulk: !!m[2], invoiceNo: m[3], pulls: r[1] ? +r[1] : null,
+        cases: r[2] ? +r[2] : null, status: (r[3] || "").trim().toLowerCase(), origin });
     }
   });
   return out;
 }
 export const normName = s => String(s || "").toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").trim();
+
+// ---- Route planning (Route Board "Plan routes") ----
+// Day per truck: leave Fall River at `start` after loading the FR invoices, drive to Lakeville and load the LV ones
+// (only if the truck has any), deliver, drive back to Fall River by `backBy`. Drive time = straight miles × road × mph.
+export const PLAN_DEFAULTS = { start: "06:00", backBy: "16:00", frBase: 15, frPerCase: 0.25, lvLoad: 15, stopBase: 10, stopPerCase: 0.3,
+  stopMin: 15, stopMax: 60, mph: 35, road: 1.3, defCases: 20, lv: { name: "Lakeville", lat: 41.8457, lng: -70.9495 } };
+export const planCfg = c => ({ ...PLAN_DEFAULTS, ...(c || {}), lv: (c && c.lv && typeof c.lv.lat === "number") ? c.lv : PLAN_DEFAULTS.lv });
+export const hhmm = t => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(t || "")); return m ? +m[1] * 60 + +m[2] : null; };
+export const clockOf = m => { m = Math.round(m); return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`; };
+export function geoMiles(a, b) {
+  const r = x => (x * Math.PI) / 180, dLat = r(b.lat - a.lat), dLng = r(b.lng - a.lng);
+  const q = Math.sin(dLat / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 3958.8 * 2 * Math.asin(Math.sqrt(q));
+}
+// stops: [{ lat, lng, cases, origin: "FR"|"LV", winFrom, winTo }] in delivery order. Times are minutes after midnight.
+export function routeTimes(stops, start, cfg) {
+  const c = planCfg(cfg), drive = (a, b) => (geoMiles(a, b) * c.road / c.mph) * 60, cs = s => (s.cases == null || s.cases === "" ? c.defCases : +s.cases);
+  const fr = stops.filter(s => s.origin !== "LV"), lv = stops.filter(s => s.origin === "LV");
+  let t = hhmm(c.start) ?? 360, pos = start; const late = [], eta = [], wait = [];
+  t += fr.length ? c.frBase + c.frPerCase * fr.reduce((n, s) => n + cs(s), 0) : 0;
+  const leaveFR = t, lvAt = lv.length ? t + drive(start, c.lv) : null;
+  if (lv.length) { t = lvAt + c.lvLoad; pos = c.lv; }
+  for (const s of stops) {
+    t += drive(pos, s);
+    const from = hhmm(s.winFrom), to = hhmm(s.winTo);
+    wait.push(from != null && t < from ? from - t : 0); if (from != null && t < from) t = from;
+    eta.push(t); late.push(to != null && t > to);
+    t += Math.min(c.stopMax, Math.max(c.stopMin, c.stopBase + c.stopPerCase * cs(s))); pos = s;
+  }
+  const back = stops.length ? t + drive(pos, start) : hhmm(c.start) ?? 360, backBy = hhmm(c.backBy) ?? 1440;
+  return { eta, late, wait, leaveFR, lvAt, leaveLV: lv.length ? lvAt + c.lvLoad : null, back, over: back > backBy, ok: !late.some(Boolean) && back <= backBy };
+}
+// Puts stops on days and trucks. routes: [{ day, truck, crew: [names], stops: [fixed stops, in order] }].
+// pool: [{ id, lat, lng, cases, origin, winFrom, winTo, recvDays, noDrivers, day? (only that day) }]. Cheapest insertion, then 2-opt per route.
+export function planRoutes(routes, pool, start, cfg) {
+  const R = routes.map(r => ({ ...r, stops: r.stops.slice() })), cost = st => routeTimes(st, start, cfg);
+  const fits = (r, s) => (!s.day || s.day === r.day) && receivesOn(s, r.day) && !barredDrivers(s, r.crew).length;
+  const unplaced = [], has = s => typeof s.lat === "number" && typeof s.lng === "number";
+  const todo = pool.filter(s => { if (!has(s)) { unplaced.push({ s, why: "No map location yet (add the address)" }); return false; } return true; });
+  const opts = s => R.filter(r => fits(r, s)).length, far = s => geoMiles(start, s);
+  todo.sort((a, b) => opts(a) - opts(b) || (!!(b.winTo || b.winFrom) - !!(a.winTo || a.winFrom)) || far(b) - far(a));
+  for (const s of todo) {
+    let best = null;
+    for (const r of R) {
+      if (!fits(r, s)) continue;
+      const base = cost(r.stops).back;
+      for (let i = 0; i <= r.stops.length; i++) {
+        const st = [...r.stops.slice(0, i), s, ...r.stops.slice(i)], t = cost(st);
+        if (t.ok && (!best || t.back - base < best.d)) best = { r, st, d: t.back - base };
+      }
+    }
+    if (best) { best.r.stops = best.st; continue; }
+    const why = !R.some(r => (!s.day || s.day === r.day)) ? "Its day isn't being planned"
+      : !R.some(r => (!s.day || s.day === r.day) && receivesOn(s, r.day)) ? "Doesn't take deliveries on the days picked"
+      : !R.some(r => fits(r, s)) ? "Every truck has a driver this store asked not to get"
+      : (s.winFrom || s.winTo) ? "Can't make its delivery window, or the trucks would be back too late" : "Trucks are full (would be back too late)";
+    unplaced.push({ s, why });
+  }
+  for (const r of R) {               // 2-opt: shorter day, windows still kept
+    let cur = cost(r.stops), improved = r.stops.length > 2;
+    while (improved) {
+      improved = false;
+      for (let i = 0; i < r.stops.length - 1 && !improved; i++) for (let j = i + 1; j < r.stops.length; j++) {
+        const st = [...r.stops.slice(0, i), ...r.stops.slice(i, j + 1).reverse(), ...r.stops.slice(j + 1)], t = cost(st);
+        if (t.ok && t.back < cur.back - 0.5) { r.stops = st; cur = t; improved = true; break; }
+      }
+    }
+    r.times = cost(r.stops);
+  }
+  return { routes: R, unplaced };
+}

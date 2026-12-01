@@ -43,7 +43,7 @@ Repo is public: no passwords, driver names or employee IDs here.
 - Not testable here; syntax-checked only. Goal: a tag through plastic in 1–2 s. Brandon timed v31 at ~3 s or more, depending on angle and focus; the Pickup Board scanner (visual-shopping-list `app.js`, plain `det.detect(video)` at 720p, 4 retail formats) felt much faster, so v35 borrows that. If still slow, next ideas: 720p instead of 1080p for the untouched frames, drop Code 39, skip the contrast pass on phones where `bcs-favor` is full.
 
 ## Publishing
-- Edit, bump `VERSION` in `sw.js` (now `manifest-check-v37`), push. Rule changes also go in the Firebase console.
+- Edit, bump `VERSION` in `sw.js` (now `manifest-check-v38`), push. Rule changes also go in the Firebase console.
 - Demo mode: apiKey starting with "PASTE" in `shared.js`.
 - Claude can't type passwords or create accounts.
 
@@ -65,13 +65,16 @@ Push after each item, then update this file and hand off.
 - Review shows store, day, truck, cases, Loads at (FR/LV), chips (New store / Known store / On the board: will update / bulk / status). Saves `cases`, `status`, `origin` (FR/LV), `bulk`, `crew` on routeStops; keeps sheet order per truck. Same invoice # (leading zeros ignored) updates the card instead of duplicating. Stores matched by name, else a new name-only buyer ("Needs an address"). Cards show "76 cases · FR · drafted". Tested: `tests/s_sheet.js` (demo), a_load, p_prefs.
 - **Live feed decision (Dec 1): no Apps Script on the shared sheet** (many people use it; Brandon doesn't want to risk it). Paste-with-colors replaces it. If ever wanted later: a standalone read-only script in Brandon's own work account (`SpreadsheetApp.openById`, not bound to the sheet), only with his OK.
 
-## Next build: "Build routes" for a day (nothing coded yet)
-Office ticks which trucks run, then it assigns that day's cards to trucks and orders them. Brian can still move cards and use ▲▼ afterwards.
-- Day model per truck: 06:00 start at Fall River → check + load the Fall River invoices (load time grows with cases; cramped, can take an hour) → drive to Lakeville → load the Lakeville invoices (quick) → deliveries → drive back to Fall River. Settings (saved in `buyers/_start` or a `settings` doc, editable): start 06:00; FR load = 15 min + 0.25 min/case; LV load 15 min; stop time = 10 min + 0.3 min/case (15–60 min). Use `origin` + `cases` from the sheet paste.
-- Drive time: straight-line miles × 1.3 at ~35 mph (free). Rules: receiving days (skip, flag), windows (wait if early; flag if it can't fit), no-send drivers (crew from `crew` on the stops or `trucks/<code>`.crew), call-ahead stays a note. Nearest/cheapest insertion with windows, then 2-opt per truck. Show planned arrival times on the day view and in Copy stop list, plus what didn't fit.
+## Plan routes (v38, built Dec 1)
+- Brandon's flow: paste the undated lower-right block of the transport **Doc** ("Transport Schedule LIVE - MA" is a Google Doc table, not a Sheet) → cards land in Unscheduled → Route Board "Plan routes" picks day, truck and order from location + store preferences. Day view has "Plan this day".
+- Paste reader v38 (shared.js `sheetGrid`/`cellLines`/`parseSheet`): colors per line (Docs highlights; FR/LV beats the pink "pull" highlight), lines without "pull" (`Seekonk 18380`, `… 18434 V4`, `*p` → status), "FRIDAY 12/04/26 Berry White: …" on one line, bare codes like "YGP" as a truck, "Reserved" cell skipped, multi-line cells stand alone (no day carried in from the cell above).
+- Planner (shared.js `routeTimes`, `planRoutes`, `PLAN_DEFAULTS`; UI `openPlan` in routes.html): grid of days × trucks (default: days after today, all trucks), optional re-plan of cards already on those days. Day model: start 06:00, FR load 15 + 0.25/case (FR cases), Lakeville 15 min if any LV stops, stop 10 + 0.3/case (15–60), straight miles × 1.3 at 35 mph, back by 16:00; editable under "Times and speeds" and saved as `buyers/_start.plan` (Lakeville address geocoded into `plan.lv`; default = town center). Rules: receiving days, windows (waits if early, rejects if late), no-send drivers (crew from the day's sheet `crew`, else `trucks/<code>.crew`). Cheapest insertion (hardest stops first) then 2-opt. Sent cards are never touched. Preview shows ETAs, waits, "moved", and "Didn't fit" with reasons, then "Use this plan" saves day/truck/order.
+- Day view shows ~ETA chips (red if after the window) and a leave/Lakeville/back line; Copy stop list includes ETAs.
+- Tests: `tests/docs_paste.js`, `tests/p_plan.js` serve the repo through Playwright routing (no web server, demo mode by rewriting apiKey on the fly). Both pass. The older tests still need the http.server copy, which this workspace refused to start this session.
+- Known: insertion packs nearby stops onto as few truck-days as fit (empty truck-days are fine); no real drive times.
 
 ## Then, with Brandon, in order
-0. **v37 Add from sheet:** at work, copy a couple of day columns from the transport sheet and paste on the Route Board. Check FR/LV came from the colors, cases/trucks/days right, then paste again and confirm it updates rather than duplicates. Tell Claude any line it missed (copy the text).
+0. **v38 paste + Plan routes:** at work, copy the undated lower-right block from the transport Doc, paste on the Route Board (check FR/LV per line), add addresses for new stores, then Plan routes and check the days/trucks/times make sense. Also paste a whole day column. Check FR/LV came from the colors, cases/trucks/days right, then paste again and confirm it updates rather than duplicates. Tell Claude any line it missed (copy the text).
 0b. **v36 store preferences:** fill in a few real stores on the Route Board (hours, call ahead, no-send drivers, extras), upload a run for one, check the review warnings and the phone banner/tap-to-call.
 1. **Fix what Brandon found testing** (v33–v35 passed a demo test, not tested at work yet). Ask for results first:
    - v35 scanner: time a tag through plastic (goal 1–2 s; was ~3 s), far tags with 3–5× zoom, tap to focus, multi-tag photos. Does any tag type stop reading (QR, older Code 39)? Too dark (glare exposure)?

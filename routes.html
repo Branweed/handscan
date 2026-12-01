@@ -49,6 +49,8 @@ dialog{border:0;border-radius:18px;padding:0;width:min(920px,96vw);background:va
 dialog::backdrop{background:rgba(0,0,0,.45)}
 .dbody{padding:18px;display:flex;flex-direction:column;gap:12px;max-height:86vh;overflow:auto}
 .dbody .title{margin:0}
+.dbody.wide{min-width:min(760px,92vw)}.pgrid{border-collapse:collapse}.pgrid th,.pgrid td{padding:4px 10px;text-align:center}.pgrid td:first-child{text-align:left}
+.meta.bad{color:var(--bad)}details summary{cursor:pointer;font-weight:600}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 label.f>textarea{margin-top:4px}
 .drop{display:block;border:2px dashed var(--line);border-radius:14px;padding:22px 16px;text-align:center;cursor:pointer;background:var(--field)}
@@ -72,12 +74,12 @@ pre.raw{white-space:pre-wrap;font-size:12px;max-height:240px;overflow:auto;backg
 <main id="app"><div class="empty">Loading…</div></main>
 <dialog id="dlg"></dialog>
 <script type="module">
-import { h, swap, uid, friendlyError, ORIGINS, buyerKey, fmtDate, DAY_SHORT, fmtWindow, recvDaysText, receivesOn, personKey, sheetGrid, parseSheet, normName } from "./shared.js";
+import { h, swap, uid, friendlyError, ORIGINS, buyerKey, fmtDate, DAY_SHORT, fmtWindow, recvDaysText, receivesOn, personKey, sheetGrid, parseSheet, normName, fmtClock, routeTimes, planRoutes, planCfg, PLAN_DEFAULTS, hhmm, clockOf } from "./shared.js";
 import { createStore } from "./store.js";
 import * as P from "./manifest-parser.js";
 
 const root = document.getElementById("app"), $ = id => document.getElementById(id), dlg = $("dlg");
-const R = { store: null, user: undefined, profile: undefined, loaded: false, buyers: {}, stops: [], trucks: [], driverNames: [], start: null,
+const R = { store: null, user: undefined, profile: undefined, loaded: false, buyers: {}, stops: [], trucks: [], truckCrew: {}, driverNames: [], start: null,
   week: mondayOf(new Date()), view: "board", day: "", truck: "", loop: true, error: "", flash: "", unsub: {},
   map: null, layer: null, fitFor: "", mapEl: h("div", { id: "map" }), geoQ: [], geoRunning: false, geoTried: new Set() };
 
@@ -93,7 +95,7 @@ const R = { store: null, user: undefined, profile: undefined, loaded: false, buy
         R.unsub.b = R.store.watchBuyers(l => { R.buyers = Object.fromEntries(l.map(b => [b.id, b])); render(); queueGeo(); }, onErr);
         R.unsub.s = R.store.watchRouteStops(l => { R.stops = l; R.loaded = true; render(); queueGeo(); }, onErr);
         R.unsub.n = R.store.watchDriverNames(n => { R.driverNames = n || []; }, () => {});
-        R.unsub.t = R.store.watchTrucks(l => { R.trucks = l.filter(t => !String(t.id || "").startsWith("_")).map(t => t.code || t.id); render(); }, () => {});
+        R.unsub.t = R.store.watchTrucks(l => { const tl = l.filter(t => !String(t.id || "").startsWith("_")); R.trucks = tl.map(t => t.code || t.id); R.truckCrew = Object.fromEntries(tl.map(t => [t.code || t.id, (t.crew || []).map(c => c.name || c).filter(Boolean)])); render(); }, () => {});
       }
       render();
     }, onErr);
@@ -194,6 +196,7 @@ function boardView() {
       h("span", { style: { flex: "1" } }),
       h("button", { class: "small", onclick: editStart }, R.start ? "Trucks leave from " + R.start.name : "Set where trucks leave from"),
       h("button", { class: "small", onclick: openSheet }, "Add from sheet"),
+      h("button", { class: "small", onclick: () => openPlan("") }, "Plan routes"),
       h("button", { class: "small primary", onclick: openAdd }, "Add invoices")),
     R.stops.length ? null : h("div", { class: "card empty" }, "No invoices yet. Click Add invoices and choose the Apex invoice PDFs, or paste an email."),
     h("div", { class: "cols", style: { gridTemplateColumns: `repeat(${cols.length}, minmax(200px, 1fr))` } }, cols));
@@ -241,7 +244,7 @@ function currentList() {
 function dayView() {
   const list = currentList(), trucks = dayTrucks(), startOk = hasLL(R.start);
   const miles = routeMiles(list), links = startOk ? mapsLinks(list) : [];
-  const copyBtn = h("button", { onclick: () => copyList(list) }, "Copy stop list");
+  const copyBtn = h("button", { onclick: () => copyList(list) }, "Copy stop list"), T = dayTimes(list);
   return h("div", null,
     h("div", { class: "rbar" },
       h("button", { class: "small", onclick: () => { R.view = "board"; render(); } }, "← Board"),
@@ -253,14 +256,16 @@ function dayView() {
         h("div", { class: "stoprow" }, h("span", { class: "n start" }, "S"),
           h("div", { class: "txt", onclick: editStart }, h("b", null, R.start ? R.start.name : "Starting point not set"),
             h("div", { class: "meta" }, R.start ? R.start.address : "Click to set where the trucks leave from"))),
-        list.length ? list.map((s, i) => stopRow(s, i, list)) : h("div", { class: "empty" }, "No stops for this truck."),
+        T ? h("p", { class: "meta" + (T.over ? " bad" : "") }, timesLine(T)) : null,
+        list.length ? list.map((s, i) => stopRow(s, i, list, T)) : h("div", { class: "empty" }, "No stops for this truck."),
         R.truck === "" && list.length ? assignTruck(list) : null,
         R.loop && R.start && list.length ? h("div", { class: "stoprow" }, h("span", { class: "n start" }, "S"), h("div", { class: "txt" }, h("b", null, "Back to " + R.start.name))) : null,
         h("p", { class: "meta" }, miles ? `Roughly ${Math.round(miles)} miles${R.loop ? " round trip" : ""}. Google Maps has the real drive time.` : ""),
         h("label", { class: "chk", style: { margin: "4px 0 12px" } },
           h("input", { type: "checkbox", checked: R.loop, onchange: e => { R.loop = e.target.checked; render(); } }), "End back where the truck started"),
         h("div", { class: "btns" },
-          h("button", { class: "primary", disabled: list.length < 2, onclick: suggest }, "Suggest stop order"),
+          h("button", { class: "primary", onclick: () => openPlan(R.day) }, "Plan this day"),
+          h("button", { disabled: list.length < 2, onclick: suggest }, "Suggest stop order"),
           links.map((l, k) => h("a", { class: "btn", href: l, target: "_blank", rel: "noopener" }, links.length > 1 ? `Open in Google Maps, part ${k + 1}` : "Open in Google Maps")),
           copyBtn)),
       R.mapEl));
@@ -275,13 +280,13 @@ function assignTruck(list) {
       try { await Promise.all(list.map((s, k) => R.store.updateRouteStop(s.id, { truck: code, order: base + k }))); R.truck = code; render(); } catch (err) { onErr(err); }
     } }, h("span", { class: "meta" }, "Put these stops on truck"), t, h("button", { class: "small" }, "Assign"), truckList());
 }
-function stopRow(s, i, list) {
-  const note = noteOf(s);
+function stopRow(s, i, list, T) {
+  const note = noteOf(s), k = T ? T.ids.indexOf(s.id) : -1;
   return h("div", { class: "stoprow" },
     h("span", { class: "n" }, String(i + 1)),
     h("div", { class: "txt", onclick: () => editStop(s.id), title: "Click to edit" },
       h("b", null, nameOf(s)), h("div", { class: "meta" }, addrOf(s) || "No address yet"),
-      h("div", { class: "chips" }, sentChip(s), s.invoiceNo ? chip("Invoice " + s.invoiceNo) : null, note ? h("span", { class: "chip note" }, note) : null, prefChips(s, true), placeChip(s))),
+      h("div", { class: "chips" }, k >= 0 ? chip("~" + fmtClock(clockOf(T.eta[k])) + (T.late[k] ? " · after its window" : ""), T.late[k] ? "bad" : "") : null, sentChip(s), s.invoiceNo ? chip("Invoice " + s.invoiceNo) : null, note ? h("span", { class: "chip note" }, note) : null, prefChips(s, true), placeChip(s))),
     h("div", { class: "updn" },
       h("button", { class: "small", "aria-label": "Move up", disabled: i === 0, onclick: () => reorder(list, i, i - 1) }, "▲"),
       h("button", { class: "small", "aria-label": "Move down", disabled: i === list.length - 1, onclick: () => reorder(list, i, i + 1) }, "▼")));
@@ -349,7 +354,7 @@ function prefLine(b) {
 }
 async function copyList(list) {
   const lines = [`${dayLong(R.day)}${R.truck ? " · " + R.truck : ""}`, R.start ? `Start: ${R.start.name}, ${R.start.address}` : "",
-    ...list.map((s, i) => `${i + 1}. ${nameOf(s)}, ${addrOf(s) || "no address"}${s.invoiceNo ? ` (invoice ${s.invoiceNo})` : ""}${noteOf(s) ? `. ${noteOf(s)}` : ""}${prefLine(buyerOf(s))}`)];
+    ...list.map((s, i, _, T = dayTimes(list), k = T ? T.ids.indexOf(s.id) : -1) => `${i + 1}. ${k >= 0 ? "~" + fmtClock(clockOf(T.eta[k])) + " " : ""}${nameOf(s)}, ${addrOf(s) || "no address"}${s.invoiceNo ? ` (invoice ${s.invoiceNo})` : ""}${noteOf(s) ? `. ${noteOf(s)}` : ""}${prefLine(buyerOf(s))}`)];
   try { await navigator.clipboard.writeText(lines.filter(Boolean).join("\n")); flash("Stop list copied."); }
   catch (e) { R.error = "Couldn't copy. Your browser blocked the clipboard."; render(); }
 }
@@ -676,6 +681,99 @@ function openAdd() {
   redraw();
 }
 
+
+/* ---------------- Plan routes: day, truck and stop order from location and store preferences ---------------- */
+const planStop = s => { const b = buyerOf(s); return { id: s.id, lat: b.lat, lng: b.lng, cases: s.cases, origin: s.origin || "FR", winFrom: b.winFrom, winTo: b.winTo, recvDays: b.recvDays, noDrivers: b.noDrivers }; };
+const truckCodes = () => [...new Set([...R.trucks, ...R.stops.map(s => s.truck)].filter(Boolean))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+const crewOf = (day, truck) => { const c = [...new Set(truckStops(day, truck).flatMap(s => s.crew || []))]; return c.length ? c : (R.truckCrew[truck] || []); };
+const tclock = m => fmtClock(clockOf(m));
+function dayTimes(list) {
+  const here = list.filter(s => hasLL(buyerOf(s)));
+  if (!hasLL(R.start) || !here.length) return null;
+  return { ...routeTimes(here.map(planStop), R.start, R.start.plan), ids: here.map(s => s.id) };
+}
+function timesLine(T) {
+  return [`Leave ${R.start.name} ~${tclock(T.leaveFR)}`, T.lvAt != null ? `Lakeville ~${tclock(T.lvAt)}–${tclock(T.leaveLV)}` : "", `back ~${tclock(T.back)}`].filter(Boolean).join(" · ")
+    + (T.over ? ` (after ${fmtClock(planCfg(R.start.plan).backBy)})` : "") + ". Rough times: straight-line miles, so check Google Maps.";
+}
+function openPlan(onlyDay) {
+  if (!hasLL(R.start)) { editStart(); return; }
+  const today = iso(new Date()), days = onlyDay ? [onlyDay] : [0, 1, 2, 3, 4].map(i => iso(addDays(R.week, i)));
+  const trucks = truckCodes(), cfg = planCfg(R.start.plan), on = {};
+  for (const d of days) { const used = [...new Set(dayStops(d).map(s => s.truck).filter(Boolean))]; on[d] = new Set(onlyDay ? (used.length ? used : trucks) : d > today ? trucks : []); }
+  let replan = !!onlyDay, result = null;
+  const msg = h("div", { class: "err" }), out = h("div"), body = h("div");
+  const num = (k, w = "70px") => h("input", { type: "number", step: "any", value: cfg[k], style: `max-width:${w}`, oninput: e => { cfg[k] = e.target.value === "" ? PLAN_DEFAULTS[k] : +e.target.value; } });
+  const tm = k => h("input", { type: "time", value: cfg[k], oninput: e => { cfg[k] = e.target.value || PLAN_DEFAULTS[k]; } });
+  const lvAddr = inp(cfg.lv.address || "", { placeholder: "Lakeville, MA (town center)" });
+  function form() {
+    const unsched = R.stops.filter(s => !s.day && !s.sentRunId).length;
+    return h("div", null,
+      h("p", { class: "meta" }, onlyDay ? "Puts this day's cards on the ticked trucks and orders them." :
+        `Puts the ${unsched} Unscheduled card${unsched === 1 ? "" : "s"} on the ticked days and trucks: nearby stores ride together, and each store's receiving days, hours and no-send drivers are kept. Cards already on a day stay put unless you tick re-plan.`),
+      h("table", { class: "pgrid" }, h("tr", null, h("th"), trucks.map(t => h("th", null, t))),
+        days.map(d => h("tr", null, h("td", null, dayLabel(d) + (dayStops(d).length ? ` (${dayStops(d).length})` : "")),
+          trucks.map(t => h("td", null, h("input", { type: "checkbox", checked: on[d].has(t), "aria-label": dayLabel(d) + " " + t, onchange: e => { e.target.checked ? on[d].add(t) : on[d].delete(t); } })))))),
+      trucks.length ? null : h("p", { class: "err" }, "No trucks yet. Add them on the Office page (Trucks & phones)."),
+      h("label", { class: "chk" }, h("input", { type: "checkbox", checked: replan, onchange: e => { replan = e.target.checked; } }),
+        onlyDay ? "Re-plan cards already on a truck this day" : "Also re-plan cards already on these days (they keep their day, truck and order can change)"),
+      h("details", null, h("summary", null, "Times and speeds"),
+        h("div", { class: "dgrid" }, lab("Trucks start", tm("start")), lab("Back in Fall River by", tm("backBy")),
+          lab("Fall River load: minutes", num("frBase")), lab("+ minutes per case", num("frPerCase")), lab("Lakeville load: minutes", num("lvLoad")),
+          lab("Each stop: minutes", num("stopBase")), lab("+ minutes per case", num("stopPerCase")), lab("Stop at least", num("stopMin")), lab("Stop at most", num("stopMax")),
+          lab("Average mph", num("mph")), lab("Cases if not given", num("defCases")), lab("Lakeville pickup address", lvAddr))),
+      msg, h("div", { class: "btns" }, h("button", { class: "primary", type: "button", onclick: make }, "Make plan"), h("button", { type: "button", onclick: closeDialog }, "Cancel")));
+  }
+  async function make() {
+    msg.textContent = "";
+    const a = lvAddr.value.trim();
+    if (a && a !== (cfg.lv.address || "")) {
+      msg.textContent = "Finding Lakeville on the map…";
+      try { const r = await geocode(a); if (!hasLL(r)) { msg.textContent = "Couldn't find that Lakeville address."; return; } cfg.lv = { name: "Lakeville", address: a, lat: r.lat, lng: r.lng }; }
+      catch (e) { msg.textContent = "Couldn't reach the map lookup."; return; }
+      msg.textContent = "";
+    }
+    R.store.saveBuyer("_start", { plan: { ...cfg } }).catch(() => {});
+    const routes = [], pool = [], sent = s => !!s.sentRunId;
+    for (const d of days) for (const t of on[d]) {
+      const keep = replan ? [] : truckStops(d, t).filter(s => !sent(s) && hasLL(buyerOf(s)));
+      routes.push({ day: d, truck: t, crew: crewOf(d, t), stops: keep.map(planStop) });
+    }
+    const inRoute = new Set(routes.flatMap(r => r.stops.map(s => s.id)));
+    if (!onlyDay) R.stops.filter(s => !s.day && !sent(s)).forEach(s => pool.push(planStop(s)));
+    for (const d of days) dayStops(d).filter(s => !sent(s) && !inRoute.has(s.id) && (replan || !s.truck)).forEach(s => pool.push({ ...planStop(s), day: d }));
+    if (!routes.length) { msg.textContent = "Tick at least one truck on a day."; return; }
+    if (!pool.length && !replan) { msg.textContent = "Nothing to plan: no Unscheduled cards (or cards without a truck) for these days."; return; }
+    result = planRoutes(routes, pool, R.start, cfg);
+    showResult();
+  }
+  function showResult() {
+    const byId = id => R.stops.find(s => s.id === id);
+    swap(body, h("div", null,
+      result.routes.filter(r => r.stops.length).map(r => h("div", { class: "card" },
+        h("b", null, `${dayLabel(r.day)} · ${r.truck}`), h("div", { class: "meta" + (r.times.over ? " bad" : "") }, timesLine(r.times)),
+        r.stops.map((p, i) => { const s = byId(p.id), b = buyerOf(s), w = fmtWindow(b);
+          return h("div", { class: "meta" }, `${i + 1}. ~${tclock(r.times.eta[i])} `, h("b", null, nameOf(s)), ` · ${cityOf(addrOf(s)) || ""}${s.cases ? " · " + s.cases + " cases" : ""} · ${s.origin || "FR"}`,
+            w ? ` · 🕘 ${w}` : "", r.times.wait[i] > 4 ? ` · waits ${Math.round(r.times.wait[i])} min` : "", s.day !== r.day || s.truck !== r.truck ? " · moved" : ""); }))),
+      result.unplaced.length ? h("div", { class: "card" }, h("b", null, `Didn't fit (${result.unplaced.length}): stays where it is`),
+        result.unplaced.map(u => h("div", { class: "meta" }, h("b", null, nameOf(byId(u.s.id))), " — " + u.why))) : null,
+      msg, h("div", { class: "btns" }, h("button", { class: "primary", type: "button", onclick: apply }, "Use this plan"),
+        h("button", { type: "button", onclick: () => swap(body, form()) }, "Back"), h("button", { type: "button", onclick: closeDialog }, "Cancel"))));
+  }
+  async function apply() {
+    let n = 0;
+    try {
+      for (const r of result.routes) for (const [k, p] of r.stops.entries()) {
+        const s = R.stops.find(x => x.id === p.id);
+        if (s && (s.day !== r.day || (s.truck || "") !== r.truck || s.order !== k)) { await R.store.updateRouteStop(s.id, { day: r.day, truck: r.truck, order: k }); n++; }
+      }
+      closeDialog(); flash(`Plan saved: ${n} card${n === 1 ? "" : "s"} changed.` + (result.unplaced.length ? ` ${result.unplaced.length} didn't fit.` : ""));
+    } catch (e) { msg.textContent = friendlyError(e); }
+  }
+  openDialog(h("div", { class: "dbody wide" }, h("h2", { class: "title" }, onlyDay ? "Plan " + dayLong(onlyDay) : "Plan routes"), body));
+  swap(body, form());
+}
+
 // ---- Add from sheet: paste cells copied from the Transport Schedule sheet ----
 const invKey = n => String(n || "").replace(/^0+/, "");
 function openSheet() {
@@ -741,7 +839,7 @@ function openSheet() {
     onpaste: e => { const cd = e.clipboardData; if (!cd) return; e.preventDefault(); read(cd.getData("text/plain"), cd.getData("text/html")); } });
   openDialog(h("div", { class: "dbody" },
     h("h2", { class: "title" }, "Add from sheet"),
-    h("p", { class: "meta" }, "In the sheet, select the day columns (headings and truck lines included), copy, then paste here. Nothing in the sheet is changed."),
+    h("p", { class: "meta" }, "Select the day columns (headings and truck lines included), or a block with no day heading (those go to Unscheduled, ready for Plan routes), copy, then paste here. Works from the transport Doc or a Sheet. Nothing there is changed."),
     box,
     h("div", { class: "btns" }, h("button", { type: "button", onclick: () => { if (box.value.trim()) { read(box.value, ""); box.value = ""; } } }, "Read typed text")),
     info, truckList(), list, msg,
