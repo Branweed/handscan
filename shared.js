@@ -325,6 +325,10 @@ export function sheetGrid(text, html) {
 // Lines: day headings ("MONDAY 12/07/26", maybe followed by a truck), truck headings ("W99: names", "Berry White: ...", or a bare code
 // like "YGP"), and invoices "<store> [bulk] <5-digit #> [pull <n>x [cases]] [status]". A cell with several lines (Docs) stands on its own;
 // one-line cells (Sheets) carry the day/truck down the column. "Reserved" cells are skipped.
+// The office plans only its three vans: W99, Berry White (BW), White Widow (WW). Lines for any other truck on the transport
+// sheet (MMM, YGP, …) are skipped, and other trucks never show on the Route Board. No truck yet (Unscheduled) is fine.
+export const OUR_VANS = ["W99", "BW", "WW"];
+export const plannedTruck = t => { const c = String(t || "").trim().toUpperCase(); return !c || OUR_VANS.includes(c) || (DEMO && /^T\d$/.test(c)); };   // demo data uses T1, T2
 export function parseSheet(grid, year = new Date().getFullYear()) {
   const cols = [], out = [];
   for (const row of grid) row.forEach((cell, c) => {
@@ -349,6 +353,7 @@ export function parseSheet(grid, year = new Date().getFullYear()) {
       if (!m) continue;                                           // notes, placeholders without an invoice #
       const r = m[4].replace(/^[\s*^]+/, "").match(/^(?:pull\s+(\d+)\s*x\b\s*(?:(\d+)\b)?\s*(?:cases?\b)?)?\s*(.*)$/i);
       const origin = colorOrigin(ln.bg) || colorOrigin(ln.fg) || colorOrigin(cell.bg) || colorOrigin(cell.fg);
+      if (!plannedTruck(col.truck)) continue;                    // not one of our three vans
       out.push({ day: col.day, truck: col.truck, crew: col.crew.slice(), name: m[1].trim(), bulk: !!m[2], invoiceNo: m[3], pulls: r[1] ? +r[1] : null,
         cases: r[2] ? +r[2] : null, status: (r[3] || "").trim().toLowerCase(), origin });
     }

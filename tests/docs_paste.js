@@ -16,6 +16,6 @@ await pg.route('http://hs.test/**',r=>{const f=path.join(ROOT,new URL(r.request(
 await pg.goto('http://hs.test/blank.html');
 const res=await pg.evaluate(async([a,c])=>{const m=await import('/shared.js');const f=h=>m.parseSheet(m.sheetGrid('x',h),2026).map(x=>[x.name,x.invoiceNo,x.day,x.truck,x.origin,x.pulls,x.cases,x.status].join('|'));return {table:f(a),block:f(c)};},[table,block]);
 console.log(JSON.stringify(res,null,1));
-const want=['Lazy River Dracut|18417|2026-11-30|W99|FR','Seekonk|18380|2026-11-30|W99|LV','Altai Alternative|18434|2026-11-30|W99|FR','Gage|18450|2026-11-30|YGP|LV','Rise Dracut|18486|2026-12-04|BW|LV','Local / Calyx|18513|||FR','Bud\'s Goods Worcester|18503|||LV','Smyth / Pure Lowell|18484|||FR'];
+const want=['Lazy River Dracut|18417|2026-11-30|W99|FR','Seekonk|18380|2026-11-30|W99|LV','Altai Alternative|18434|2026-11-30|W99|FR','Rise Dracut|18486|2026-12-04|BW|LV','Local / Calyx|18513|||FR','Bud\'s Goods Worcester|18503|||LV','Smyth / Pure Lowell|18484|||FR'];
 const all=[...res.table,...res.block];const miss=want.filter(w=>!all.some(x=>x.startsWith(w)));
-console.log(miss.length||all.length!==8?'FAIL '+JSON.stringify(miss)+' count '+all.length:'PASS');await b.close();})();
+console.log(miss.length||all.length!==7?'FAIL '+JSON.stringify(miss)+' count '+all.length:'PASS');await b.close();})();

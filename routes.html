@@ -77,7 +77,7 @@ pre.raw{white-space:pre-wrap;font-size:12px;max-height:240px;overflow:auto;backg
 <main id="app"><div class="empty">Loading…</div></main>
 <dialog id="dlg"></dialog>
 <script type="module">
-import { h, swap, uid, friendlyError, ORIGINS, buyerKey, fmtDate, DAY_SHORT, fmtWindow, recvDaysText, receivesOn, personKey, sheetGrid, parseSheet, normName, suggestBuyers, fmtClock, routeTimes, planRoutes, planCfg, PLAN_DEFAULTS, hhmm, clockOf } from "./shared.js";
+import { h, swap, uid, friendlyError, ORIGINS, buyerKey, fmtDate, DAY_SHORT, fmtWindow, recvDaysText, receivesOn, personKey, sheetGrid, parseSheet, normName, suggestBuyers, plannedTruck, fmtClock, routeTimes, planRoutes, planCfg, PLAN_DEFAULTS, hhmm, clockOf } from "./shared.js";
 import { createStore } from "./store.js";
 import * as P from "./manifest-parser.js";
 
@@ -96,9 +96,9 @@ const R = { store: null, user: undefined, profile: undefined, loaded: false, buy
       const was = R.profile && R.profile.role; R.profile = p;
       if (p && p.role === "admin" && was !== "admin") {
         R.unsub.b = R.store.watchBuyers(l => { R.buyers = Object.fromEntries(l.map(b => [b.id, b])); render(); queueGeo(); }, onErr);
-        R.unsub.s = R.store.watchRouteStops(l => { R.stops = l; R.loaded = true; render(); queueGeo(); }, onErr);
+        R.unsub.s = R.store.watchRouteStops(l => { R.stops = l.filter(s => plannedTruck(s.truck)); R.loaded = true; render(); queueGeo(); }, onErr);
         R.unsub.n = R.store.watchDriverNames(n => { R.driverNames = n || []; }, () => {});
-        R.unsub.t = R.store.watchTrucks(l => { const tl = l.filter(t => !String(t.id || "").startsWith("_")); R.trucks = tl.map(t => t.code || t.id); R.truckCrew = Object.fromEntries(tl.map(t => [t.code || t.id, (t.crew || []).map(c => c.name || c).filter(Boolean)])); render(); }, () => {});
+        R.unsub.t = R.store.watchTrucks(l => { const tl = l.filter(t => !String(t.id || "").startsWith("_")); R.trucks = tl.map(t => t.code || t.id).filter(plannedTruck); R.truckCrew = Object.fromEntries(tl.map(t => [t.code || t.id, (t.crew || []).map(c => c.name || c).filter(Boolean)])); render(); }, () => {});
       }
       render();
     }, onErr);
@@ -160,7 +160,7 @@ function prefChips(s, full) {
   if (extra.length) out.push(full ? extra.map(p => chip((p.driver ? "⭐ " : "🗒 ") + p.text, "note")) : h("span", { class: "chip note", title: extra.map(p => p.text).join("\n") }, `⭐ ${extra.length} pref${extra.length > 1 ? "s" : ""}`));
   return out;
 }
-const truckList = () => h("datalist", { id: "trucklist" }, [...new Set([...R.trucks, ...R.stops.map(s => s.truck)].filter(Boolean))].sort().map(c => h("option", { value: c })));
+const truckList = () => h("datalist", { id: "trucklist" }, [...new Set([...R.trucks, ...R.stops.map(s => s.truck)].filter(Boolean).filter(plannedTruck))].sort().map(c => h("option", { value: c })));
 const inp = (v, attrs = {}) => h("input", { value: v || "", ...attrs });
 const lab = (t, el) => h("label", { class: "f" }, t, el);
 
@@ -688,7 +688,7 @@ function openAdd() {
 
 /* ---------------- Plan routes: day, truck and stop order from location and store preferences ---------------- */
 const planStop = s => { const b = buyerOf(s); return { id: s.id, lat: b.lat, lng: b.lng, cases: s.cases, origin: s.origin || "FR", winFrom: b.winFrom, winTo: b.winTo, recvDays: b.recvDays, noDrivers: b.noDrivers }; };
-const truckCodes = () => [...new Set([...R.trucks, ...R.stops.map(s => s.truck)].filter(Boolean))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+const truckCodes = () => [...new Set([...R.trucks, ...R.stops.map(s => s.truck)].filter(Boolean).filter(plannedTruck))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 const crewOf = (day, truck) => { const c = [...new Set(truckStops(day, truck).flatMap(s => s.crew || []))]; return c.length ? c : (R.truckCrew[truck] || []); };
 const tclock = m => fmtClock(clockOf(m));
 function dayTimes(list) {
