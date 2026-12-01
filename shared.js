@@ -459,7 +459,7 @@ const hm = (h, m, ap, other) => {
   h = +h; m = +(m || 0); ap = (ap || "").toLowerCase();
   if (!ap) ap = other && h > +other.h && other.ap === "pm" && h < 12 ? "am" : h === 12 || h <= 6 ? "pm" : "am";
   if (ap === "pm" && h < 12) h += 12; if (ap === "am" && h === 12) h = 0;
-  return h >= 5 && h <= 21 && m < 60 ? String(h).padStart(2, "0") + ":" + String(m).padStart(2, "0") : null;
+  return h >= 6 && h <= 21 && m < 60 && m % 5 === 0 ? String(h).padStart(2, "0") + ":" + String(m).padStart(2, "0") : null;
 };
 function parseTimes(t) {
   const T = "(\\d{1,2})(?::?(\\d{2}))?\\s*(am|pm|a\\.m\\.|p\\.m\\.|a(?![a-z])|p(?![a-z]))?";
