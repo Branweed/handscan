@@ -7,7 +7,7 @@ rm -rf "$C"; mkdir -p "$C"; (cd "$R" && tar --exclude=.git --exclude=tests -cf -
 sed -i -E 's/(apiKey: *")[^"]*/\1PASTE-demo/' "$C/shared.js"
 grep -q 'apiKey: *"PASTE' "$C/shared.js" || { echo "could not switch the copy to demo mode"; exit 1; }
 node serve.js "$C" 8765 & SRV=$!; trap 'kill $SRV 2>/dev/null' EXIT; sleep 0.5
-TESTS=${*:-"mode plan recv docs_paste a_load d_offline b_flow b2_mark p_prefs s_sheet s_badpaste p_plan s_didyoumean"}
+TESTS=${*:-"mode plan recv docs_paste a_load d_offline b_flow b2_mark p_prefs s_sheet s_badpaste p_plan s_didyoumean s_remove"}
 pass=0; fail=0; mkdir -p /tmp/hs-logs
 for t in $TESTS; do
   f=$t.js; [ -f "$f" ] || f=$t.mjs

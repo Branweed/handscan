@@ -24,6 +24,9 @@ body.board main{max-width:1600px}
 .rcard{background:var(--field);border:1px solid var(--line);border-radius:12px;padding:9px 11px;cursor:grab;display:flex;flex-direction:column;gap:2px}
 .rcard:hover,.rcard:focus-visible{border-color:var(--primary);outline:none}
 .rcard.dragging{opacity:.4}
+.rtop{display:flex;align-items:flex-start;gap:6px}.rtop b{flex:1}
+.rcard .x{border:0;background:none;padding:0 4px;font-size:13px;line-height:1.4;color:var(--muted,#888);cursor:pointer;min-height:0}
+.rcard .x:hover{color:#c62828}.rcard .x.sure{color:#fff;background:#c62828;border-radius:6px;padding:0 6px}
 .rcard b{font-size:14.5px;line-height:1.25}
 .rcard .meta{font-size:12.5px}
 .chips{display:flex;gap:4px;flex-wrap:wrap;margin-top:3px}
@@ -198,6 +201,7 @@ function boardView() {
       h("span", { style: { flex: "1" } }),
       h("button", { class: "small", onclick: editStart }, R.start ? "Trucks leave from " + R.start.name : "Set where trucks leave from"),
       h("button", { class: "small", onclick: openSheet }, "Add from sheet"),
+      R.stops.some(s => s.pasteId || "bulk" in s) ? h("button", { class: "small", onclick: openPastes }, "Remove a paste") : null,
       h("button", { class: "small", onclick: () => openPlan("") }, "Plan routes"),
       h("button", { class: "small primary", onclick: openAdd }, "Add invoices")),
     R.stops.length ? null : h("div", { class: "card empty" }, "No invoices yet. Click Add invoices and choose the Apex invoice PDFs, or paste an email."),
@@ -220,10 +224,48 @@ function card(s) {
       ondragend: () => el.classList.remove("dragging"),
       onclick: () => editStop(s.id),
       onkeydown: e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); editStop(s.id); } } },
-    h("b", null, nameOf(s)),
+    h("div", { class: "rtop" }, h("b", null, nameOf(s)), s.sentRunId ? null : xBtn(s)),
     h("span", { class: "meta" }, [cityOf(addrOf(s)), s.invoiceNo ? "Invoice " + s.invoiceNo : "", s.cases ? s.cases + " cases" : "", s.origin || "", s.status || ""].filter(Boolean).join(" · ")),
     h("span", { class: "chips" }, sentChip(s), s.truck ? chip(s.truck) : null, note ? h("span", { class: "chip note", title: note }, clip(note, 28)) : null, prefChips(s, false), placeChip(s)));
   return el;
+}
+// ✕ on a card: first click asks "Remove?", a second click within 3 s takes it off the board. Sent cards have no ✕.
+function xBtn(s) {
+  const b = h("button", { type: "button", class: "x", title: "Remove this invoice from the board", "aria-label": "Remove " + nameOf(s),
+    onclick: async e => {
+      e.stopPropagation();
+      if (!b.classList.contains("sure")) { b.classList.add("sure"); b.textContent = "Remove?"; setTimeout(() => { b.classList.remove("sure"); b.textContent = "✕"; }, 3000); return; }
+      b.disabled = true;
+      try { await R.store.deleteRouteStop(s.id); flash(`Removed ${nameOf(s)}${s.invoiceNo ? " · " + s.invoiceNo : ""}.`); } catch (err) { flash(friendlyError(err)); b.disabled = false; }
+    } }, "✕");
+  b.draggable = false;
+  return b;
+}
+// Remove a whole paste from the transport sheet (cards already sent to a truck stay).
+function openPastes() {
+  const groups = new Map();
+  for (const s of R.stops) {
+    const k = s.pasteId || ("bulk" in s ? "_old" : null); if (!k) continue;
+    if (!groups.has(k)) groups.set(k, { at: s.pasteAt || 0, list: [] });
+    groups.get(k).list.push(s);
+  }
+  const msg = h("div", { class: "err" });
+  const when = t => t ? new Date(t).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "Earlier pastes (before Dec 1 update)";
+  const rows = [...groups.entries()].sort((a, b) => (b[1].at || 0) - (a[1].at || 0)).map(([k, g]) => {
+    const left = g.list.filter(s => !s.sentRunId), sent = g.list.length - left.length;
+    const btn = h("button", { type: "button", disabled: !left.length, onclick: async () => {
+      if (btn.dataset.sure !== "1") { btn.dataset.sure = "1"; btn.textContent = `Yes, remove ${left.length}`; btn.classList.add("danger"); return; }
+      btn.disabled = true; btn.textContent = "Removing…";
+      try { for (const s of left) await R.store.deleteRouteStop(s.id); closeDialog(); flash(`Removed ${left.length} card${left.length === 1 ? "" : "s"} from that paste.`); }
+      catch (e) { msg.textContent = friendlyError(e); btn.disabled = false; }
+    } }, `Remove ${left.length}`);
+    return h("div", { class: "card" }, h("div", { class: "rb" }, h("b", null, when(g.at)), btn),
+      h("div", { class: "meta" }, `${g.list.length} card${g.list.length === 1 ? "" : "s"}${sent ? ` · ${sent} already sent to a truck (stay)` : ""}: ` + g.list.map(s => nameOf(s) + (s.invoiceNo ? " " + s.invoiceNo : "")).join(", ")));
+  });
+  openDialog(h("div", { class: "dbody" }, h("h2", { class: "title" }, "Remove a paste"),
+    h("p", { class: "meta" }, "Takes every card from one paste off the board. To remove one invoice, use the ✕ on its card."),
+    rows.length ? rows : h("div", { class: "meta" }, "No pasted cards on the board."), msg,
+    h("div", { class: "btns" }, h("button", { type: "button", onclick: closeDialog }, "Close"))));
 }
 async function moveTo(id, day) {
   const s = R.stops.find(x => x.id === id);
@@ -852,7 +894,7 @@ function openSheet() {
     const open = use.filter(d => !d.known && !d.oldId && !d.pick);
     if (open.length) { msg.textContent = `Answer "Did you mean…" for ${open.map(d => d.name).join(", ")} first (or untick it).`; return; }
     addBtn.disabled = true; addBtn.textContent = "Adding…"; msg.textContent = "";
-    let added = 0, updated = 0; const ord = {};
+    let added = 0, updated = 0; const ord = {}, pasteId = uid(), pasteAt = Date.now();
     const order = (day, truck) => { if (!day) return 0; const k = day + "|" + truck; return ord[k] = Math.max(ord[k] ?? -1, nextOrder(day, truck) - 1) + 1; };
     try {
       for (const d of use) {
@@ -868,7 +910,7 @@ function openSheet() {
         let key, b;
         if (hit) [key, b] = hit; else { key = buyerKey("", name); b = { name }; await R.store.saveBuyer(key, { name, license: "" }); R.buyers[key] ||= b; }
         await R.store.addRouteStop({ buyerKey: key, name: b.name || name, license: b.license || "", address: b.address || "", invoiceNo: d.invoiceNo,
-          day, truck, order: order(day, truck), ...extra });
+          day, truck, order: order(day, truck), ...extra, pasteId, pasteAt });
         added++;
       }
       closeDialog(); flash([added ? `Added ${added}` : "", updated ? `updated ${updated}` : ""].filter(Boolean).join(", ") + " from the sheet.");
