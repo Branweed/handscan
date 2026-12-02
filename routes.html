@@ -71,6 +71,15 @@ label.f>textarea{margin-top:4px}
 @media (max-width:560px){.dgrid,.grid2{grid-template-columns:1fr}}
 pre.raw{white-space:pre-wrap;font-size:12px;max-height:240px;overflow:auto;background:var(--field);border-radius:10px;padding:10px}
 .banner.ok{background:var(--ok-bg);color:var(--ok)}
+.sheet{max-width:900px;margin:0 auto}
+#smap{height:380px;border-radius:12px;overflow:hidden;background:var(--field);margin:10px 0}
+.stbl{width:100%;border-collapse:collapse;font-size:14px}
+.stbl th,.stbl td{border-bottom:1px solid var(--line);padding:6px 6px;text-align:left;vertical-align:top}
+.stbl b.bad{color:var(--bad)}
+.stbl td.n{font-weight:700;width:24px}
+.dirs h3{font-size:15px;margin:14px 0 4px;text-transform:none;letter-spacing:0;color:inherit}
+.dirs ol{margin:0 0 6px 20px;padding:0;font-size:13.5px}
+@media print{header.top,.noprint,.banner{display:none!important}body{background:#fff}.sheet{max-width:none}#smap{height:330px;break-inside:avoid}.dirs h3{break-after:avoid}.stbl tr{break-inside:avoid}}
 </style>
 </head>
 <body class="wide board">
@@ -82,14 +91,14 @@ pre.raw{white-space:pre-wrap;font-size:12px;max-height:240px;overflow:auto;backg
 <main id="app"><div class="empty">Loading…</div></main>
 <dialog id="dlg"></dialog>
 <script type="module">
-import { h, swap, uid, friendlyError, ORIGINS, buyerKey, fmtDate, DAY_SHORT, fmtWindow, recvDaysText, receivesOn, personKey, sheetGrid, parseSheet, normName, suggestBuyers, plannedTruck, vanRunsOn, isRetail, loadRoadTimes, roadMissing, roadMin, roadRoute, fmtClock, routeTimes, planRoutes, planCfg, PLAN_DEFAULTS, hhmm, clockOf } from "./shared.js";
+import { h, swap, uid, friendlyError, ORIGINS, buyerKey, fmtDate, DAY_SHORT, fmtWindow, recvDaysText, receivesOn, personKey, sheetGrid, parseSheet, normName, suggestBuyers, plannedTruck, vanRunsOn, isRetail, loadRoadTimes, roadMissing, roadMin, roadRoute, fmtStep, fmtDist, gpxOf, kmlOf, fmtClock, routeTimes, planRoutes, planCfg, PLAN_DEFAULTS, hhmm, clockOf } from "./shared.js";
 import { createStore } from "./store.js";
 import * as P from "./manifest-parser.js";
 
 const root = document.getElementById("app"), $ = id => document.getElementById(id), dlg = $("dlg");
 const R = { store: null, user: undefined, profile: undefined, loaded: false, buyers: {}, stops: [], trucks: [], truckCrew: {}, driverNames: [], start: null,
   week: mondayOf(new Date()), view: "board", day: "", truck: "", loop: true, error: "", flash: "", unsub: {}, undo: [],
-  map: null, layer: null, fitFor: "", mapEl: h("div", { id: "map" }), geoQ: [], geoRunning: false, geoTried: new Set() };
+  map: null, layer: null, fitFor: "", mapEl: h("div", { id: "map" }), sheetMapEl: h("div", { id: "smap" }), sheetMap: null, sheetLayer: null, sheetKey: "", sheetRoute: null, sheetErr: "", geoQ: [], geoRunning: false, geoTried: new Set() };
 
 (async () => {
   try { R.store = await createStore("admin"); }
@@ -210,8 +219,9 @@ function render() {
     R.store.demo ? h("div", { class: "banner" }, "Demo mode: sample invoices, and everything stays in this browser.") : null,
     R.error ? h("div", { class: "banner bad" }, R.error, h("button", { class: "small", onclick: () => { R.error = ""; render(); } }, "OK")) : null,
     R.flash ? h("div", { class: "banner ok" }, R.flash, R.flash.startsWith("Undone") ? null : undoBtn()) : null,
-    R.view === "day" ? dayView() : boardView()));
+    R.view === "day" ? dayView() : R.view === "sheet" ? sheetView() : boardView()));
   if (R.view === "day") requestAnimationFrame(drawMap);
+  if (R.view === "sheet") requestAnimationFrame(drawSheetMap);
 }
 
 /* ---------------- the week board ---------------- */
@@ -371,6 +381,7 @@ function dayView() {
           h("button", { class: "primary", onclick: () => openPlan(R.day) }, "Plan this day"),
           h("button", { disabled: V.length < 2, onclick: suggest }, "Suggest stop order"),
           links.map((l, k) => h("a", { class: "btn", href: l, target: "_blank", rel: "noopener" }, links.length > 1 ? `Open in Google Maps, part ${k + 1}` : "Open in Google Maps")),
+          h("button", { disabled: !V.length, onclick: openRouteSheet }, "Route sheet"),
           copyBtn)),
       R.mapEl));
 }
@@ -467,6 +478,81 @@ async function copyList(V) {
     ...V.map((g, i, _, s = g[0], k = T ? T.ids.indexOf(s.id) : -1) => `${i + 1}. ${k >= 0 ? "~" + fmtClock(clockOf(T.eta[k])) + " " : ""}${nameOf(s)}, ${addrOf(s) || "no address"}${inv(g)}${noteOf(s) ? `. ${noteOf(s)}` : ""}${prefLine(buyerOf(s))}`)];
   try { await navigator.clipboard.writeText(lines.filter(Boolean).join("\n")); flash("Stop list copied."); }
   catch (e) { R.error = "Couldn't copy. Your browser blocked the clipboard."; render(); }
+}
+
+/* ---------------- route sheet: printable page per truck and day (v50) ---------------- */
+function openRouteSheet() { R.view = "sheet"; R.sheetKey = ""; render(); scrollTo(0, 0); }
+// Points for the day in driving order: start, Lakeville (if any LV invoices), located stops, back to start.
+function sheetData() {
+  const V = visits(currentList()), T = dayTimes(V), here = V.filter(g => hasLL(buyerOf(g[0])));
+  const lv = here.flat().some(s => s.origin === "LV") ? { ...planCfg(R.start.plan).lv, name: "Lakeville (load)" } : null;
+  const pts = hasLL(R.start) ? [{ ...R.start, name: R.start.name + " (start)" }, ...(lv && hasLL(lv) ? [lv] : []),
+    ...here.map(g => ({ ...buyerOf(g[0]), name: nameOf(g[0]), addr: addrOf(g[0]) })), { ...R.start, name: "Back to " + R.start.name }] : [];
+  return { V, T, here, pts, key: pts.map(p => p.lat.toFixed(5) + "," + p.lng.toFixed(5)).join(";") };
+}
+function wantSheetRoute(D) {
+  if (R.sheetKey === D.key) return;
+  R.sheetKey = D.key; R.sheetRoute = null; R.sheetErr = "";
+  if (D.pts.length < 2) return;
+  roadRoute(D.pts).then(r => { if (R.sheetKey === D.key) { R.sheetRoute = r; render(); } })
+    .catch(e => { if (R.sheetKey === D.key) { R.sheetErr = e.message || String(e); console.warn("directions:", R.sheetErr); render(); } });
+}
+function sheetView() {
+  const D = sheetData(), { V, T } = D, title = `${dayLong(R.day)}${R.truck ? " · " + R.truck : ""}`, crew = R.truck ? crewOf(R.day, R.truck) : [];
+  wantSheetRoute(D);
+  const rt = R.sheetRoute, invs = g => g.map(x => [x.origin || "FR", x.invoiceNo ? "#" + x.invoiceNo : "", x.cases ? x.cases + " cases" : ""].filter(Boolean).join(" ")).join("; ");
+  const rows = V.map((g, i) => {
+    const s = g[0], b = buyerOf(s), k = T ? T.ids.indexOf(s.id) : -1, wait = k >= 0 && T.wait[k] > 0.5 ? ` (wait ${Math.round(T.wait[k])} min)` : "";
+    const when = [recvDaysText(b), fmtWindow(b)].filter(Boolean).join(" ");
+    const call = +b.callAhead > 0 ? `Call ${b.callAhead} min ahead` : "", phone = String(b.contactPhone || "").trim(), who = String(b.contactName || "").trim();
+    const prefs = (b.prefs || []).filter(p => p && p.driver && p.text).map(p => "⭐ " + p.text);
+    return h("tr", null, h("td", { class: "n" }, String(i + 1)),
+      h("td", null, k >= 0 ? h("b", { class: T.late[k] ? "bad" : "" }, "~" + tclock(T.eta[k])) : "—", wait ? h("div", { class: "meta" }, wait) : null),
+      h("td", null, h("b", null, nameOf(s)), h("div", null, addrOf(s) || "No address"), h("div", { class: "meta" }, invs(g))),
+      h("td", null, when ? h("div", null, "🕘 " + when + (k >= 0 && T.late[k] ? " (late!)" : "")) : null, call ? h("div", null, "📞 " + call) : null,
+        who || phone ? h("div", null, [who, phone].filter(Boolean).join(" ")) : null),
+      h("td", null, noteOf(s) ? h("div", null, "📝 " + noteOf(s)) : null, prefs.map(p => h("div", null, p))));
+  });
+  const legs = rt ? rt.legs.map((l, i) => h("div", null,
+    h("h3", null, `${i + 1 < D.pts.length - 1 ? "To " : ""}${D.pts[i + 1].name}${D.pts[i + 1].addr ? ", " + D.pts[i + 1].addr : ""} · ${fmtDist(l.distance)}, ~${Math.round(l.duration / 60)} min`),
+    h("ol", null, l.steps.map(fmtStep).filter(Boolean).map(t => h("li", null, t))))) : null;
+  const dl = (ext, type, make) => h("button", { onclick: () => {
+    const line = rt && rt.geometry ? rt.geometry.coordinates : null, pts = D.pts.map(p => ({ lat: p.lat, lng: p.lng, name: p.name, desc: p.addr || p.address || "" }));
+    const a = h("a", { href: URL.createObjectURL(new Blob([make(title, pts, line)], { type })), download: `route-${R.day}-${R.truck || "truck"}.${ext}` });
+    document.body.append(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  } }, "Download " + ext.toUpperCase());
+  const missing = V.length - D.here.length;
+  return h("div", { class: "sheet" },
+    h("div", { class: "rbar noprint" },
+      h("button", { class: "small", onclick: () => { R.view = "day"; render(); } }, "← Day"),
+      h("button", { class: "primary", onclick: () => print() }, "Print / Save as PDF"),
+      dl("gpx", "application/gpx+xml", gpxOf), dl("kml", "application/vnd.google-earth.kml+xml", kmlOf)),
+    h("h2", { class: "title" }, "Route sheet · " + title),
+    h("p", { class: "meta" }, [crew.length ? "Crew: " + crew.join(", ") : "", V.length + " stop" + (V.length === 1 ? "" : "s"), casesOf(V.flat()) ? casesOf(V.flat()) + " cases" : "",
+      rt ? `${fmtDist(rt.distance)} driving, ~${Math.round(rt.duration / 60)} min (car time)` : ""].filter(Boolean).join(" · ")),
+    T ? h("p", { class: "meta" + (T.over ? " bad" : "") }, timesLine(T)) : h("p", { class: "meta bad" }, "Set the starting point and store addresses to get times."),
+    missing ? h("p", { class: "meta bad" }, `${missing} stop${missing === 1 ? " has" : "s have"} no map location: listed, but left out of the map and directions.`) : null,
+    R.sheetMapEl,
+    h("table", { class: "stbl" }, h("tr", null, h("th", null, "#"), h("th", null, "ETA"), h("th", null, "Store"), h("th", null, "Hours / contact"), h("th", null, "Notes")), rows),
+    h("div", { class: "dirs" }, h("h2", { class: "title", style: { marginTop: "18px" } }, "Directions"),
+      rt ? legs : h("p", { class: "meta" + (R.sheetErr ? " bad" : "") }, R.sheetErr ? "Directions couldn't load (the free route server is busy or you're offline). Use Open in Google Maps on the day page." :
+        D.pts.length < 2 ? "No stops with a map location." : "Getting directions…")));
+}
+async function drawSheetMap() {
+  if (R.view !== "sheet" || !R.sheetMapEl.isConnected) return;
+  let L; try { L = await loadLeaflet(); } catch (e) { R.sheetMapEl.replaceChildren(h("div", { class: "empty" }, "The map couldn't load.")); return; }
+  if (!R.sheetMap) {
+    R.sheetMap = L.map(R.sheetMapEl, { zoomControl: false });
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap contributors" }).addTo(R.sheetMap);
+    R.sheetLayer = L.layerGroup().addTo(R.sheetMap);
+  }
+  R.sheetMap.invalidateSize(); R.sheetLayer.clearLayers();
+  const D = sheetData(), pts = D.pts.slice(0, -1), ll = pts.map(p => [p.lat, p.lng]), lvAt = pts.findIndex(p => p.name === "Lakeville (load)");
+  pts.forEach((p, i) => L.marker([p.lat, p.lng], { icon: pin(L, i === 0 ? "S" : i === lvAt ? "L" : String(i - (lvAt > 0 ? 1 : 0)), i === 0 || i === lvAt), title: p.name }).addTo(R.sheetLayer));
+  const color = getComputedStyle(document.documentElement).getPropertyValue("--primary").trim() || "#17614a";
+  const line = R.sheetRoute && R.sheetRoute.geometry ? R.sheetRoute.geometry.coordinates.map(c => [c[1], c[0]]) : [...ll, ll[0]].filter(Boolean);
+  if (line.length > 1) L.polyline(line, { color, weight: 4, opacity: 0.85, dashArray: R.sheetRoute ? null : "6 8" }).addTo(R.sheetLayer);
+  if (ll.length) R.sheetMap.fitBounds(L.latLngBounds(line.length > 1 ? line : ll).pad(0.08), { maxZoom: 13 });
 }
 
 /* ---------------- map (OpenStreetMap through Leaflet) ---------------- */

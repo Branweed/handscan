@@ -444,6 +444,45 @@ export async function roadRoute(pts) {
   return j.routes[0];
 }
 
+// ---- Route sheet helpers (v50) ----
+// One OSRM step -> "Turn right onto Route 24 (0.4 mi)". Arrive steps return "" (the leg heading says where you are).
+const ORD = n => n + (["th", "st", "nd", "rd"][(n % 100 > 10 && n % 100 < 14) ? 0 : n % 10] || "th");
+export function fmtDist(m) { const mi = (+m || 0) / 1609.34; return mi < 0.1 ? Math.round(mi * 5280 / 50) * 50 + " ft" : (mi < 10 ? mi.toFixed(1) : Math.round(mi)) + " mi"; }
+export function fmtStep(st) {
+  const m = (st && st.maneuver) || {}, type = m.type || "", mod = m.modifier || "", road = st.ref && st.name ? `${st.name} (${st.ref})` : st.name || st.ref || "";
+  const onto = road ? " onto " + road : "", dir = mod === "straight" ? "straight" : mod.replace("slight ", "slight ").replace("sharp ", "sharp ");
+  let t;
+  switch (type) {
+    case "arrive": return "";
+    case "depart": t = "Head out" + (road ? " on " + road : ""); break;
+    case "turn": t = mod === "uturn" ? "Make a U-turn" + onto : `Turn ${dir}${onto}`; break;
+    case "new name": t = "Continue" + onto; break;
+    case "continue": t = (mod && mod !== "straight" ? `Keep ${dir}` : "Continue straight") + onto; break;
+    case "merge": t = "Merge" + (mod && mod !== "straight" ? " " + dir : "") + onto; break;
+    case "on ramp": t = `Take the ramp${mod && mod !== "straight" ? " on the " + dir.replace("slight ", "") : ""}` + (st.destinations ? ` toward ${st.destinations}` : onto); break;
+    case "off ramp": t = (st.exits ? "Take exit " + st.exits : "Take the exit") + (st.destinations ? ` toward ${st.destinations}` : onto); break;
+    case "fork": t = `Keep ${dir.replace("slight ", "") || "straight"} at the fork` + onto; break;
+    case "end of road": t = `At the end of the road, turn ${dir}${onto}`; break;
+    case "roundabout": case "rotary": case "roundabout turn": t = `At the rotary, take the ${ORD(m.exit || 1)} exit${onto}`; break;
+    case "exit roundabout": case "exit rotary": t = "Leave the rotary" + onto; break;
+    default: t = (mod ? `Go ${dir}` : "Continue") + onto;
+  }
+  return st.distance > 30 ? `${t} (${fmtDist(st.distance)})` : t;
+}
+const xesc = t => String(t ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+// pts: [{ lat, lng, name, desc }] in order; line: [[lng, lat], ...] (OSRM geojson) or null.
+export function gpxOf(title, pts, line) {
+  const w = pts.filter(okPt).map(p => `<wpt lat="${p.lat}" lon="${p.lng}"><name>${xesc(p.name)}</name>${p.desc ? `<desc>${xesc(p.desc)}</desc>` : ""}</wpt>`).join("\n");
+  const r = `<rte><name>${xesc(title)}</name>\n` + pts.filter(okPt).map(p => `<rtept lat="${p.lat}" lon="${p.lng}"><name>${xesc(p.name)}</name></rtept>`).join("\n") + "\n</rte>";
+  const t = line && line.length > 1 ? `<trk><name>${xesc(title)} (road)</name><trkseg>\n` + line.map(c => `<trkpt lat="${c[1]}" lon="${c[0]}"/>`).join("\n") + "\n</trkseg></trk>" : "";
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="handscan" xmlns="http://www.topografix.com/GPX/1/1">\n<metadata><name>${xesc(title)}</name></metadata>\n${w}\n${r}\n${t}\n</gpx>\n`;
+}
+export function kmlOf(title, pts, line) {
+  const pm = pts.filter(okPt).map(p => `<Placemark><name>${xesc(p.name)}</name>${p.desc ? `<description>${xesc(p.desc)}</description>` : ""}<Point><coordinates>${p.lng},${p.lat}</coordinates></Point></Placemark>`).join("\n");
+  const coords = (line && line.length > 1 ? line : pts.filter(okPt).map(p => [p.lng, p.lat])).map(c => c[0] + "," + c[1]).join(" ");
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>${xesc(title)}</name>\n<Style id="r"><LineStyle><color>ff4a6117</color><width>4</width></LineStyle></Style>\n${pm}\n<Placemark><name>${xesc(title)} route</name><styleUrl>#r</styleUrl><LineString><tessellate>1</tessellate><coordinates>${coords}</coordinates></LineString></Placemark>\n</Document></kml>\n`;
+}
+
 // stops: [{ lat, lng, cases, origin: "FR"|"LV", winFrom, winTo, parts?: [{ cases, origin }] }] in delivery order. Times are minutes after midnight.
 // road: true when every leg used real road times.
 export function routeTimes(stops, start, cfg) {
