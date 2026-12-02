@@ -307,10 +307,11 @@ function openRemoveAll() {
   const opt = (label, list) => {
     const btn = h("button", { type: "button", class: "danger", disabled: !list.length, onclick: async () => {
       if (btn.dataset.sure !== "1") { btn.dataset.sure = "1"; btn.textContent = `Yes, remove ${list.length}`; return; }
-      btn.disabled = true; btn.textContent = "Removing…";
+      // v54: close straight away; the deletes finish in the background (the board updates from the local cache at once).
       remember(`remove ${list.length} card${list.length === 1 ? "" : "s"}`, list);
-      try { await Promise.all(list.map(s => R.store.deleteRouteStop(s.id))); closeDialog(); flash(`Removed ${list.length} card${list.length === 1 ? "" : "s"}. Click Undo to put them back.`); }
-      catch (e) { msg.textContent = friendlyError(e); btn.disabled = false; }
+      closeDialog(); flash(`Removing ${list.length} card${list.length === 1 ? "" : "s"}…`);
+      try { await Promise.all(list.map(s => R.store.deleteRouteStop(s.id))); flash(`Removed ${list.length} card${list.length === 1 ? "" : "s"}. Click Undo to put them back.`); }
+      catch (e) { flash(friendlyError(e)); }
     } }, `Remove ${list.length}`);
     return h("div", { class: "card" }, h("div", { class: "rb" }, h("b", null, label), btn));
   };
@@ -334,10 +335,10 @@ function openPastes() {
     const left = g.list.filter(s => !s.sentRunId), sent = g.list.length - left.length;
     const btn = h("button", { type: "button", disabled: !left.length, onclick: async () => {
       if (btn.dataset.sure !== "1") { btn.dataset.sure = "1"; btn.textContent = `Yes, remove ${left.length}`; btn.classList.add("danger"); return; }
-      btn.disabled = true; btn.textContent = "Removing…";
       remember(`remove ${left.length} pasted card${left.length === 1 ? "" : "s"}`, left);
-      try { await Promise.all(left.map(s => R.store.deleteRouteStop(s.id))); closeDialog(); flash(`Removed ${left.length} card${left.length === 1 ? "" : "s"} from that paste.`); }
-      catch (e) { msg.textContent = friendlyError(e); btn.disabled = false; }
+      closeDialog(); flash(`Removing ${left.length} card${left.length === 1 ? "" : "s"}…`);
+      try { await Promise.all(left.map(s => R.store.deleteRouteStop(s.id))); flash(`Removed ${left.length} card${left.length === 1 ? "" : "s"} from that paste.`); }
+      catch (e) { flash(friendlyError(e)); }
     } }, `Remove ${left.length}`);
     return h("div", { class: "card" }, h("div", { class: "rb" }, h("b", null, when(g.at)), btn),
       h("div", { class: "meta" }, `${g.list.length} card${g.list.length === 1 ? "" : "s"}${sent ? ` · ${sent} already sent to a truck (stay)` : ""}: ` + g.list.map(s => nameOf(s) + (s.invoiceNo ? " " + s.invoiceNo : "")).join(", ")));

@@ -13,6 +13,6 @@ const n1=await n();console.log('ADDED',n1-n0);if(n1-n0!==2)console.log('FAIL add
 const x=r.locator('.rcard',{hasText:'Paste Shop A'}).locator('button.x');await x.click();console.log('X TEXT:',await x.innerText());await x.click();await r.waitForTimeout(600);
 const n2=await n();if(n2!==n1-1)console.log('FAIL x remove');if(await r.locator('dialog[open]').count())console.log('FAIL x opened editor');
 await r.click('button:has-text("Remove a paste")');await r.waitForTimeout(300);console.log('PASTES:',(await r.locator('dialog .card').first().innerText()).replace(/\n/g,' | '));
-const btn=r.locator('dialog .card').first().locator('button');await btn.click();await btn.click();await r.waitForTimeout(800);
+const btn=r.locator('dialog .card').first().locator('button');await btn.click();await btn.click();await r.waitForTimeout(800);if(await r.locator('dialog[open]').count())console.log('FAIL remove paste dialog still open');
 const n3=await n();console.log('LEFT',n3-n0);if(n3!==n0)console.log('FAIL paste remove');
 console.log(log.length?log.join('\n'):'NO CONSOLE ERRORS');await b.close();})();
