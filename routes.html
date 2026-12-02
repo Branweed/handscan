@@ -29,6 +29,8 @@ body.board main{max-width:1600px}
 .rcard .x:hover{color:#c62828}.rcard .x.sure{color:#fff;background:#c62828;border-radius:6px;padding:0 6px}
 .rcard b{font-size:14.5px;line-height:1.25}
 .rcard .meta{font-size:12.5px}
+.orders{display:flex;flex-direction:column;gap:2px;margin:3px 0 1px;border-left:3px solid var(--line);padding-left:7px}
+.oline{font-size:12.5px;cursor:pointer;border-radius:4px}.oline:hover{background:rgba(0,0,0,.05)}.oline b{font-size:12.5px;margin-right:4px}
 .chips{display:flex;gap:4px;flex-wrap:wrap;margin-top:3px}
 .chip.note{background:var(--warn-bg);color:var(--warn)}
 .chip.bad{background:var(--bad-bg);color:var(--bad)}
@@ -156,6 +158,17 @@ function cityOf(a) {
 const clip = (t, n) => (t.length > n ? t.slice(0, n - 1) + "…" : t);
 const byCreated = (a, b) => (a.createdAt || 0) - (b.createdAt || 0);
 const byOrder = (a, b) => (a.order ?? 1e9) - (b.order ?? 1e9) || byCreated(a, b);
+// Combined stops (v46): invoices for the same store on the same day and truck (say a Fall River and a Lakeville order) show as one card
+// and one stop, with a line per invoice and its cases. Underneath they stay separate invoices (sent flags, upload matching unchanged).
+const visitKey = s => (s.buyerKey || String(s.name || "").toLowerCase()) + "|" + (s.day || "") + "|" + (s.truck || "");
+function visits(list) { const m = new Map(); for (const s of list) { const k = visitKey(s); m.has(k) ? m.get(k).push(s) : m.set(k, [s]); } return [...m.values()]; }
+const casesOf = g => g.reduce((n, s) => n + (+s.cases || 0), 0);
+const flat = V => V.flat();
+function orderLines(g) {
+  return h("div", { class: "orders" }, g.map(x => h("div", { class: "oline", title: "Click to edit this invoice", onclick: e => { e.stopPropagation(); editStop(x.id); } },
+    h("b", null, x.origin || "FR"), [x.invoiceNo ? "Invoice " + x.invoiceNo : "", x.cases ? x.cases + " cases" : "", x.status || ""].filter(Boolean).join(" · ") || "No invoice #",
+    x.sentRunId ? " · ✓ Sent" : "")));
+}
 const dayStops = d => R.stops.filter(s => s.day === d);
 const truckStops = (d, t) => dayStops(d).filter(s => (s.truck || "") === t).sort(byOrder);
 const nextOrder = (day, truck) => (day ? truckStops(day, truck).reduce((m, x) => Math.max(m, x.order ?? 0), -1) + 1 : 0);
@@ -229,32 +242,37 @@ function column(day, label, list, today) {
       ondragover: e => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; el.classList.add("over"); },
       ondragleave: e => { if (!el.contains(e.relatedTarget)) el.classList.remove("over"); },
       ondrop: e => { e.preventDefault(); el.classList.remove("over"); const id = e.dataTransfer.getData("text/plain"); if (id) moveTo(id, day); } },
-    h("div", { class: "colh" }, h("b", null, label), h("span", { class: "meta" }, list.length ? String(list.length) : "")),
-    list.map(card),
+    h("div", { class: "colh" }, h("b", null, label), h("span", { class: "meta" }, list.length ? String(visits(list).length) : "")),
+    visits(list).map(card),
     list.length ? null : h("div", { class: "meta hint" }, day ? "Drag invoices here" : "Nothing waiting"),
     day && list.length ? h("button", { class: "small", onclick: () => openDay(day) }, "Map and stop order") : null);
   return el;
 }
-function card(s) {
+function card(g) {
+  if (!Array.isArray(g)) g = [g];
+  const s = g[0], multi = g.length > 1, unsent = g.filter(x => !x.sentRunId), total = casesOf(g);
   const note = noteOf(s), el = h("div", { class: "rcard", draggable: "true", tabindex: "0", role: "button", title: "Drag to a day, or click to edit",
-      ondragstart: e => { e.dataTransfer.setData("text/plain", s.id); e.dataTransfer.effectAllowed = "move"; el.classList.add("dragging"); },
+      ondragstart: e => { e.dataTransfer.setData("text/plain", g.map(x => x.id).join(",")); e.dataTransfer.effectAllowed = "move"; el.classList.add("dragging"); },
       ondragend: () => el.classList.remove("dragging"),
       onclick: () => editStop(s.id),
       onkeydown: e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); editStop(s.id); } } },
-    h("div", { class: "rtop" }, h("b", null, nameOf(s)), s.sentRunId ? null : xBtn(s)),
-    h("span", { class: "meta" }, [cityOf(addrOf(s)), s.invoiceNo ? "Invoice " + s.invoiceNo : "", s.cases ? s.cases + " cases" : "", s.origin || "", s.status || ""].filter(Boolean).join(" · ")),
-    h("span", { class: "chips" }, sentChip(s), s.truck ? chip(s.truck) : null, note ? h("span", { class: "chip note", title: note }, clip(note, 28)) : null, prefChips(s, false), placeChip(s)));
+    h("div", { class: "rtop" }, h("b", null, nameOf(s)), unsent.length ? xBtn(unsent) : null),
+    multi ? h("span", { class: "meta" }, [cityOf(addrOf(s)), `${g.length} orders, one stop`, total ? total + " cases total" : ""].filter(Boolean).join(" · ")) :
+      h("span", { class: "meta" }, [cityOf(addrOf(s)), s.invoiceNo ? "Invoice " + s.invoiceNo : "", s.cases ? s.cases + " cases" : "", s.origin || "", s.status || ""].filter(Boolean).join(" · ")),
+    multi ? orderLines(g) : null,
+    h("span", { class: "chips" }, multi ? null : sentChip(s), s.truck ? chip(s.truck) : null, note ? h("span", { class: "chip note", title: note }, clip(note, 28)) : null, prefChips(s, false), placeChip(s)));
   return el;
 }
 // ✕ on a card: first click asks "Remove?", a second click within 3 s takes it off the board. Sent cards have no ✕.
-function xBtn(s) {
-  const b = h("button", { type: "button", class: "x", title: "Remove this invoice from the board", "aria-label": "Remove " + nameOf(s),
+function xBtn(g) {
+  const s = g[0], n = g.length;
+  const b = h("button", { type: "button", class: "x", title: n > 1 ? `Remove these ${n} invoices from the board` : "Remove this invoice from the board", "aria-label": "Remove " + nameOf(s),
     onclick: async e => {
       e.stopPropagation();
       if (!b.classList.contains("sure")) { b.classList.add("sure"); b.textContent = "Remove?"; setTimeout(() => { b.classList.remove("sure"); b.textContent = "✕"; }, 3000); return; }
       b.disabled = true;
-      remember("remove " + nameOf(s), [s]);
-      try { await R.store.deleteRouteStop(s.id); flash(`Removed ${nameOf(s)}${s.invoiceNo ? " · " + s.invoiceNo : ""}.`); } catch (err) { flash(friendlyError(err)); b.disabled = false; }
+      remember("remove " + nameOf(s), g);
+      try { await Promise.all(g.map(x => R.store.deleteRouteStop(x.id))); flash(`Removed ${nameOf(s)}${n > 1 ? ` (${n} invoices)` : s.invoiceNo ? " · " + s.invoiceNo : ""}.`); } catch (err) { flash(friendlyError(err)); b.disabled = false; }
     } }, "✕");
   b.draggable = false;
   return b;
@@ -307,13 +325,14 @@ function openPastes() {
     rows.length ? rows : h("div", { class: "meta" }, "No pasted cards on the board."), msg,
     h("div", { class: "btns" }, h("button", { type: "button", onclick: closeDialog }, "Close"))));
 }
-async function moveTo(id, day) {
-  const s = R.stops.find(x => x.id === id);
-  if (!s || (s.day || "") === day) return;
+async function moveTo(ids, day) {
+  const g = String(ids).split(",").map(id => R.stops.find(x => x.id === id)).filter(Boolean), s = g[0];
+  if (!s || g.every(x => (x.day || "") === day)) return;
   let truck = s.truck || "";
   if (!truck && day) { const ts = [...new Set(dayStops(day).map(x => x.truck || ""))]; if (ts.length === 1 && ts[0]) truck = ts[0]; }   // a day on one truck: join it
-  remember("move " + nameOf(s), [s]);
-  try { await R.store.updateRouteStop(id, { day, truck, order: nextOrder(day, truck) }); } catch (e) { onErr(e); }
+  remember("move " + nameOf(s), g);
+  const order = nextOrder(day, truck);
+  try { await Promise.all(g.map(x => R.store.updateRouteStop(x.id, { day, truck, order }))); } catch (e) { onErr(e); }
 }
 
 /* ---------------- one day: map and stop order ---------------- */
@@ -327,9 +346,9 @@ function currentList() {
   return truckStops(R.day, R.truck);
 }
 function dayView() {
-  const list = currentList(), trucks = dayTrucks(), startOk = hasLL(R.start);
-  const miles = routeMiles(list), links = startOk ? mapsLinks(list) : [];
-  const copyBtn = h("button", { onclick: () => copyList(list) }, "Copy stop list"), T = dayTimes(list);
+  const list = currentList(), V = visits(list), reps = V.map(g => g[0]), trucks = dayTrucks(), startOk = hasLL(R.start);
+  const miles = routeMiles(reps), links = startOk ? mapsLinks(reps) : [];
+  const copyBtn = h("button", { onclick: () => copyList(V) }, "Copy stop list"), T = dayTimes(V);
   return h("div", null,
     h("div", { class: "rbar" },
       h("button", { class: "small", onclick: () => { R.view = "board"; render(); } }, "← Board"),
@@ -342,7 +361,7 @@ function dayView() {
           h("div", { class: "txt", onclick: editStart }, h("b", null, R.start ? R.start.name : "Starting point not set"),
             h("div", { class: "meta" }, R.start ? R.start.address : "Click to set where the trucks leave from"))),
         T ? h("p", { class: "meta" + (T.over ? " bad" : "") }, timesLine(T)) : null,
-        list.length ? list.map((s, i) => stopRow(s, i, list, T)) : h("div", { class: "empty" }, "No stops for this truck."),
+        V.length ? V.map((g, i) => stopRow(g, i, V, T)) : h("div", { class: "empty" }, "No stops for this truck."),
         R.truck === "" && list.length ? assignTruck(list) : null,
         R.loop && R.start && list.length ? h("div", { class: "stoprow" }, h("span", { class: "n start" }, "S"), h("div", { class: "txt" }, h("b", null, "Back to " + R.start.name))) : null,
         h("p", { class: "meta" }, miles ? `Roughly ${Math.round(miles)} miles${R.loop ? " round trip" : ""}. Google Maps has the real drive time.` : ""),
@@ -350,7 +369,7 @@ function dayView() {
           h("input", { type: "checkbox", checked: R.loop, onchange: e => { R.loop = e.target.checked; render(); } }), "End back where the truck started"),
         h("div", { class: "btns" },
           h("button", { class: "primary", onclick: () => openPlan(R.day) }, "Plan this day"),
-          h("button", { disabled: list.length < 2, onclick: suggest }, "Suggest stop order"),
+          h("button", { disabled: V.length < 2, onclick: suggest }, "Suggest stop order"),
           links.map((l, k) => h("a", { class: "btn", href: l, target: "_blank", rel: "noopener" }, links.length > 1 ? `Open in Google Maps, part ${k + 1}` : "Open in Google Maps")),
           copyBtn)),
       R.mapEl));
@@ -366,27 +385,29 @@ function assignTruck(list) {
       try { await Promise.all(list.map((s, k) => R.store.updateRouteStop(s.id, { truck: code, order: base + k }))); R.truck = code; render(); } catch (err) { onErr(err); }
     } }, h("span", { class: "meta" }, "Put these stops on truck"), t, h("button", { class: "small" }, "Assign"), truckList());
 }
-function stopRow(s, i, list, T) {
-  const note = noteOf(s), k = T ? T.ids.indexOf(s.id) : -1;
+function stopRow(g, i, list, T) {
+  const s = g[0], note = noteOf(s), k = T ? T.ids.indexOf(s.id) : -1;
   return h("div", { class: "stoprow" },
     h("span", { class: "n" }, String(i + 1)),
     h("div", { class: "txt", onclick: () => editStop(s.id), title: "Click to edit" },
       h("b", null, nameOf(s)), h("div", { class: "meta" }, addrOf(s) || "No address yet"),
-      h("div", { class: "chips" }, k >= 0 ? chip("~" + fmtClock(clockOf(T.eta[k])) + (T.late[k] ? " · after its window" : ""), T.late[k] ? "bad" : "") : null, sentChip(s), s.invoiceNo ? chip("Invoice " + s.invoiceNo) : null, note ? h("span", { class: "chip note" }, note) : null, prefChips(s, true), placeChip(s))),
+      g.length > 1 ? orderLines(g) : null,
+      h("div", { class: "chips" }, k >= 0 ? chip("~" + fmtClock(clockOf(T.eta[k])) + (T.late[k] ? " · after its window" : ""), T.late[k] ? "bad" : "") : null,
+        g.length > 1 ? (casesOf(g) ? chip(casesOf(g) + " cases total") : null) : sentChip(s), g.length > 1 || !s.invoiceNo ? null : chip("Invoice " + s.invoiceNo), note ? h("span", { class: "chip note" }, note) : null, prefChips(s, true), placeChip(s))),
     h("div", { class: "updn" },
       h("button", { class: "small", "aria-label": "Move up", disabled: i === 0, onclick: () => reorder(list, i, i - 1) }, "▲"),
       h("button", { class: "small", "aria-label": "Move down", disabled: i === list.length - 1, onclick: () => reorder(list, i, i + 1) }, "▼")));
 }
-function reorder(list, i, j) { const a = list.slice(); [a[i], a[j]] = [a[j], a[i]]; saveOrder(a); }
+function reorder(V, i, j) { const a = V.slice(); [a[i], a[j]] = [a[j], a[i]]; saveOrder(flat(a)); }
 function saveOrder(arr) { remember("stop order", arr.filter((s, k) => s.order !== k)); return Promise.all(arr.map((s, k) => (s.order === k ? null : R.store.updateRouteStop(s.id, { order: k })))).catch(onErr); }
 
 async function suggest() {
   if (!hasLL(R.start)) { editStart(); return; }
-  const list = currentList(), here = list.filter(s => hasLL(buyerOf(s))), missing = list.filter(s => !hasLL(buyerOf(s)));
-  const pts = [R.start, ...here.map(buyerOf)];
+  const V = visits(currentList()), here = V.filter(g => hasLL(buyerOf(g[0]))), missing = V.filter(g => !hasLL(buyerOf(g[0])));
+  const pts = [R.start, ...here.map(g => buyerOf(g[0]))];
   if (roadMissing(pts)) { flash("Getting road drive times…"); await loadRoadTimes(pts).catch(() => {}); }
-  const order = bestOrder(R.start, here.map(buyerOf), R.loop);
-  await saveOrder([...order.map(k => here[k]), ...missing]);
+  const order = bestOrder(R.start, here.map(g => buyerOf(g[0])), R.loop);
+  await saveOrder(flat([...order.map(k => here[k]), ...missing]));
   flash(missing.length ? `Stops ordered. ${missing.length} without a map location went to the end.` : "Stops ordered by drive time.");
 }
 // Shortest loop by drive minutes (road times when loaded, else straight-line miles at 35 mph × 1.3): nearest stop first, then 2-opt.
@@ -440,9 +461,10 @@ function prefLine(b) {
   (b.prefs || []).filter(x => x && x.driver && x.text).forEach(x => p.push(x.text));
   return p.length ? ". " + p.join("; ") : "";
 }
-async function copyList(list) {
+async function copyList(V) {
+  const T = dayTimes(V), inv = g => g.length > 1 ? ` (${g.map(x => `${x.origin || "FR"} invoice ${x.invoiceNo || "?"}${x.cases ? ", " + x.cases + " cases" : ""}`).join("; ")})` : g[0].invoiceNo ? ` (invoice ${g[0].invoiceNo})` : "";
   const lines = [`${dayLong(R.day)}${R.truck ? " · " + R.truck : ""}`, R.start ? `Start: ${R.start.name}, ${R.start.address}` : "",
-    ...list.map((s, i, _, T = dayTimes(list), k = T ? T.ids.indexOf(s.id) : -1) => `${i + 1}. ${k >= 0 ? "~" + fmtClock(clockOf(T.eta[k])) + " " : ""}${nameOf(s)}, ${addrOf(s) || "no address"}${s.invoiceNo ? ` (invoice ${s.invoiceNo})` : ""}${noteOf(s) ? `. ${noteOf(s)}` : ""}${prefLine(buyerOf(s))}`)];
+    ...V.map((g, i, _, s = g[0], k = T ? T.ids.indexOf(s.id) : -1) => `${i + 1}. ${k >= 0 ? "~" + fmtClock(clockOf(T.eta[k])) + " " : ""}${nameOf(s)}, ${addrOf(s) || "no address"}${inv(g)}${noteOf(s) ? `. ${noteOf(s)}` : ""}${prefLine(buyerOf(s))}`)];
   try { await navigator.clipboard.writeText(lines.filter(Boolean).join("\n")); flash("Stop list copied."); }
   catch (e) { R.error = "Couldn't copy. Your browser blocked the clipboard."; render(); }
 }
@@ -471,7 +493,7 @@ async function drawMap() {
   }
   R.map.invalidateSize();
   R.layer.clearLayers();
-  const list = currentList(), pts = [];
+  const list = visits(currentList()).map(g => g[0]), pts = [];
   if (hasLL(R.start)) {
     L.marker([R.start.lat, R.start.lng], { icon: pin(L, "S", true), title: R.start.name }).bindPopup(popup(R.start.name, R.start.address)).addTo(R.layer);
     pts.push([R.start.lat, R.start.lng]);
@@ -776,6 +798,9 @@ function openAdd() {
 
 /* ---------------- Plan routes: day, truck and stop order from location and store preferences ---------------- */
 const planStop = s => { const b = buyerOf(s); return { id: s.id, lat: b.lat, lng: b.lng, cases: s.cases, origin: s.origin || "FR", winFrom: b.winFrom, winTo: b.winTo, recvDays: b.recvDays, noDrivers: b.noDrivers }; };
+// One planner stop per combined stop: parts keep each invoice's cases and FR/LV so loading times stay right.
+const visitStop = g => g.length > 1 ? { ...planStop(g[0]), ids: g.map(x => x.id), cases: casesOf(g) || null, origin: g.some(x => (x.origin || "FR") === "FR") ? "FR" : "LV",
+  parts: g.map(x => ({ cases: x.cases, origin: x.origin || "FR" })) } : { ...planStop(g[0]), ids: [g[0].id] };
 const truckCodes = () => [...new Set([...R.trucks, ...R.stops.map(s => s.truck)].filter(Boolean).filter(plannedTruck))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 const crewOf = (day, truck) => { const c = [...new Set(truckStops(day, truck).flatMap(s => s.crew || []))]; return c.length ? c : (R.truckCrew[truck] || []); };
 const tclock = m => fmtClock(clockOf(m));
@@ -787,11 +812,11 @@ function wantRoad(pts) {
   roadTried.add(key);
   loadRoadTimes(pts).then(ok => { if (ok) render(); }).catch(e => console.warn("road times:", e.message || e));
 }
-function dayTimes(list) {
-  const here = list.filter(s => hasLL(buyerOf(s)));
+function dayTimes(V) {
+  const here = V.filter(g => hasLL(buyerOf(g[0])));
   if (!hasLL(R.start) || !here.length) return null;
-  wantRoad([R.start, ...(here.some(s => s.origin === "LV") ? [planCfg(R.start.plan).lv] : []), ...here.map(buyerOf)]);
-  return { ...routeTimes(here.map(planStop), R.start, R.start.plan), ids: here.map(s => s.id) };
+  wantRoad([R.start, ...(here.flat().some(s => s.origin === "LV") ? [planCfg(R.start.plan).lv] : []), ...here.map(g => buyerOf(g[0]))]);
+  return { ...routeTimes(here.map(visitStop), R.start, R.start.plan), ids: here.map(g => g[0].id) };
 }
 function timesLine(T) {
   return [`Leave ${R.start.name} ~${tclock(T.leaveFR)}`, T.lvAt != null ? `Lakeville ~${tclock(T.lvAt)}–${tclock(T.leaveLV)}` : "", `back ~${tclock(T.back)}`].filter(Boolean).join(" · ")
@@ -838,11 +863,11 @@ function openPlan(onlyDay) {
     const routes = [], pool = [], sent = s => !!s.sentRunId;
     for (const d of days) for (const t of on[d]) {
       const keep = replan ? [] : truckStops(d, t).filter(s => !sent(s) && hasLL(buyerOf(s)));
-      routes.push({ day: d, truck: t, crew: crewOf(d, t), stops: keep.map(planStop) });
+      routes.push({ day: d, truck: t, crew: crewOf(d, t), stops: visits(keep).map(visitStop) });
     }
-    const inRoute = new Set(routes.flatMap(r => r.stops.map(s => s.id)));
-    if (!onlyDay) R.stops.filter(s => !s.day && !sent(s)).forEach(s => pool.push(planStop(s)));
-    for (const d of days) dayStops(d).filter(s => !sent(s) && !inRoute.has(s.id) && (replan || !s.truck)).forEach(s => pool.push({ ...planStop(s), day: d }));
+    const inRoute = new Set(routes.flatMap(r => r.stops.flatMap(s => s.ids)));
+    if (!onlyDay) visits(R.stops.filter(s => !s.day && !sent(s))).forEach(g => pool.push(visitStop(g)));
+    for (const d of days) visits(dayStops(d).filter(s => !sent(s) && !inRoute.has(s.id) && (replan || !s.truck))).forEach(g => pool.push({ ...visitStop(g), day: d }));
     if (!routes.length) { msg.textContent = "Tick at least one truck on a day."; return; }
     if (!pool.length && !replan) { msg.textContent = "Nothing to plan: no Unscheduled cards (or cards without a truck) for these days."; return; }
     const pts = [R.start, cfg.lv, ...routes.flatMap(r => r.stops), ...pool];
@@ -860,7 +885,7 @@ function openPlan(onlyDay) {
       result.routes.filter(r => r.stops.length).map(r => h("div", { class: "card" },
         h("b", null, `${dayLabel(r.day)} · ${r.truck}`), h("div", { class: "meta" + (r.times.over ? " bad" : "") }, timesLine(r.times)),
         r.stops.map((p, i) => { const s = byId(p.id), b = buyerOf(s), w = fmtWindow(b);
-          return h("div", { class: "meta" }, `${i + 1}. ~${tclock(r.times.eta[i])} `, h("b", null, nameOf(s)), ` · ${cityOf(addrOf(s)) || ""}${s.cases ? " · " + s.cases + " cases" : ""} · ${s.origin || "FR"}`,
+          return h("div", { class: "meta" }, `${i + 1}. ~${tclock(r.times.eta[i])} `, h("b", null, nameOf(s)), ` · ${cityOf(addrOf(s)) || ""}` + (p.parts ? " · " + p.parts.map(x => x.origin + (x.cases ? " " + x.cases : "")).join(" + ") + " cases" : `${s.cases ? " · " + s.cases + " cases" : ""} · ${s.origin || "FR"}`),
             w ? ` · 🕘 ${w}` : "", r.times.wait[i] > 4 ? ` · waits ${Math.round(r.times.wait[i])} min` : "", s.day !== r.day || s.truck !== r.truck ? " · moved" : ""); }))),
       result.unplaced.length ? h("div", { class: "card" }, h("b", null, `Didn't fit (${result.unplaced.length}): stays where it is`),
         result.unplaced.map(u => h("div", { class: "meta" }, h("b", null, nameOf(byId(u.s.id))), " — " + u.why))) : null,
@@ -869,10 +894,11 @@ function openPlan(onlyDay) {
   }
   async function apply() {
     let n = 0;
-    remember("plan", result.routes.flatMap(r => r.stops.map(p => R.stops.find(x => x.id === p.id))));
+    const all = result.routes.flatMap(r => r.stops.flatMap(p => (p.ids || [p.id]).map(id => R.stops.find(x => x.id === id))));
+    remember("plan", all);
     try {
-      for (const r of result.routes) for (const [k, p] of r.stops.entries()) {
-        const s = R.stops.find(x => x.id === p.id);
+      for (const r of result.routes) for (const [k, p] of r.stops.entries()) for (const id of p.ids || [p.id]) {
+        const s = R.stops.find(x => x.id === id);
         if (s && (s.day !== r.day || (s.truck || "") !== r.truck || s.order !== k)) { await R.store.updateRouteStop(s.id, { day: r.day, truck: r.truck, order: k }); n++; }
       }
       closeDialog(); flash(`Plan saved: ${n} card${n === 1 ? "" : "s"} changed.` + (result.unplaced.length ? ` ${result.unplaced.length} didn't fit.` : ""));

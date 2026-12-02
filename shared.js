@@ -437,12 +437,13 @@ export async function roadRoute(pts) {
   return j.routes[0];
 }
 
-// stops: [{ lat, lng, cases, origin: "FR"|"LV", winFrom, winTo }] in delivery order. Times are minutes after midnight.
+// stops: [{ lat, lng, cases, origin: "FR"|"LV", winFrom, winTo, parts?: [{ cases, origin }] }] in delivery order. Times are minutes after midnight.
 // road: true when every leg used real road times.
 export function routeTimes(stops, start, cfg) {
   let road = true;
   const c = planCfg(cfg), drive = (a, b) => { const m = roadMin(a, b); if (m != null) return m * c.roadX; road = false; return (geoMiles(a, b) * c.road / c.mph) * 60; }, cs = s => (s.cases == null || s.cases === "" ? c.defCases : +s.cases);
-  const fr = stops.filter(s => s.origin !== "LV"), lv = stops.filter(s => s.origin === "LV");
+  const parts = s => s.parts || [s], all = stops.flatMap(parts);   // a combined stop (FR + LV invoices) carries parts
+  const fr = all.filter(s => s.origin !== "LV"), lv = all.filter(s => s.origin === "LV");
   let t = hhmm(c.start) ?? 360, pos = start; const late = [], eta = [], wait = [];
   t += fr.length ? c.frBase + c.frPerCase * fr.reduce((n, s) => n + cs(s), 0) : 0;
   const leaveFR = t, lvAt = lv.length ? t + drive(start, c.lv) : null;
@@ -452,7 +453,7 @@ export function routeTimes(stops, start, cfg) {
     const from = hhmm(s.winFrom), to = hhmm(s.winTo);
     wait.push(from != null && t < from ? from - t : 0); if (from != null && t < from) t = from;
     eta.push(t); late.push(to != null && t > to);
-    t += Math.min(c.stopMax, Math.max(c.stopMin, c.stopBase + c.stopPerCase * cs(s))); pos = s;
+    t += Math.min(c.stopMax, Math.max(c.stopMin, c.stopBase + c.stopPerCase * parts(s).reduce((n, p) => n + cs(p), 0))); pos = s;
   }
   const back = stops.length ? t + drive(pos, start) : hhmm(c.start) ?? 360, backBy = hhmm(c.backBy) ?? 1440;
   return { eta, late, wait, leaveFR, lvAt, leaveLV: lv.length ? lvAt + c.lvLoad : null, back, over: back > backBy, ok: !late.some(Boolean) && back <= backBy, road };
