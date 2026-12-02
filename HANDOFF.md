@@ -94,7 +94,7 @@ Repo is public: no passwords, driver names or employee IDs here.
 4. Optional: the same sheet on the driver's phone run screen.
 
 ## Then, with Brandon, in order
-0. **v51 paste check:** hard refresh, paste the whole transport table again: Mon–Thu lines should show their day, the undated block (Liberty Market, Hidden Wonders, Bud's Goods…) should come through, "Fall River 17568/17330" should not. Ask Brandon: are those bare "Fall River" numbers really the reserved ones?
+0. **v51 paste check:** hard refresh, paste the whole transport table again: Mon–Thu lines should show their day, the undated block (Liberty Market, Hidden Wonders, Bud's Goods…) should come through, "Fall River 17568/17330" should not. (Brandon: ignore the bare "Fall River" lines, unknown origin.)
 0a. **v38 paste + Plan routes:** at work, copy the undated lower-right block from the transport Doc, paste on the Route Board (check FR/LV per line), add addresses for new stores, then Plan routes and check the days/trucks/times make sense. Also paste a whole day column. Check FR/LV came from the colors, cases/trucks/days right, then paste again and confirm it updates rather than duplicates. Tell Claude any line it missed (copy the text).
 0b. **v36 store preferences:** fill in a few real stores on the Route Board (hours, call ahead, no-send drivers, extras), upload a run for one, check the review warnings and the phone banner/tap-to-call.
 1. **Fix what Brandon found testing** (v33–v35 passed a demo test, not tested at work yet). Ask for results first:
