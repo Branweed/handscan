@@ -1092,6 +1092,7 @@ function openSheet() {
         const old = d.oldId && R.stops.find(s => s.id === d.oldId);
         if (old) {
           const patch = { ...extra, day, truck, sheetName: String(d.name).trim() };
+          if (cases == null) delete patch.cases;   // v55: no count on the sheet line keeps the one already on the card (e.g. from Apex)
           await learn(old.buyerKey, d.name);
           if ((old.day || "") !== day || (old.truck || "") !== truck) patch.order = order(day, truck);
           await R.store.updateRouteStop(old.id, patch); updated++; continue;

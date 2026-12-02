@@ -48,7 +48,7 @@ Repo is public: no passwords, driver names or employee IDs here.
 - Not testable here; syntax-checked only. Goal: a tag through plastic in 1–2 s. Brandon timed v31 at ~3 s or more, depending on angle and focus; the Pickup Board scanner (visual-shopping-list `app.js`, plain `det.detect(video)` at 720p, 4 retail formats) felt much faster, so v35 borrows that. If still slow, next ideas: 720p instead of 1080p for the untouched frames, drop Code 39, skip the contrast pass on phones where `bcs-favor` is full.
 
 ## Publishing
-- Edit, bump `VERSION` in `sw.js` (now `manifest-check-v54`), push. Rule changes also go in the Firebase console.
+- Edit, bump `VERSION` in `sw.js` (now `manifest-check-v55`), push. Rule changes also go in the Firebase console.
 - Demo mode: apiKey starting with "PASTE" in `shared.js`.
 - Claude can't type passwords or create accounts.
 
@@ -59,7 +59,7 @@ Repo is public: no passwords, driver names or employee IDs here.
 - Dec 1 (v36): `tests/p_prefs.js` passed: chips, editor save, wrong-day chip, review line + Mon warning, run carries only driver-facing prefs, phone banner + call button, no console errors. Barred-driver warning checked in node only (CSV uploads have no crew). `b_flow.js` times out on v35 too: its hard-coded 2026-10-27 no longer matches the demo plan (seeded on this week's Tuesday); fix the test dates.
 
 ## Done Dec 1 (v39)
-- `bash tests/run.sh` runs every demo test (makes `/tmp/hs-copy`, serves it with `tests/serve.js`, PASS/FAIL, logs in `/tmp/hs-logs`). All 17 pass (v54). Tests fake OSRM with `tests/osrm-stub.js` (wired in common.js and p_plan.js). b_flow now uses this week's Tuesday.
+- `bash tests/run.sh` runs every demo test (makes `/tmp/hs-copy`, serves it with `tests/serve.js`, PASS/FAIL, logs in `/tmp/hs-logs`). All 17 pass (v55). Tests fake OSRM with `tests/osrm-stub.js` (wired in common.js and p_plan.js). b_flow now uses this week's Tuesday.
 - Scanner A/B: open the app once with `?scan=fast` (remembered; `?scan=normal` turns it off): untouched frames go to the reader at 720p, camera stays 1080p. Title shows ⚡ when on. Default unchanged.
 - Route Board invoice review: "Copy text" button on "Text read from the file".
 - "Copy paste for Claude" (text + HTML, now up to 200k chars of HTML) is how Brandon sends a paste; Claude can also read it straight off his clipboard (computer use, clipboard read).
@@ -87,6 +87,8 @@ Repo is public: no passwords, driver names or employee IDs here.
 - Moving data between tabs: window.open replaced the Apex tab (lost data); `navigator.clipboard.writeText` was denied; worked: textarea + `execCommand("copy")` on a real click in Apex, then **Brandon** pressed Ctrl+V in a paste box on the Route Board (the pane blocks Claude's Ctrl+V).
 - The 7 name-only stores from the first transport paste (`n-bud-s-goods-*`, `n-hidden-wonders`, `n-smyth-pure-*`, `n-local-calyx`) got their Apex data. Local / Calyx = Calyx Peak dba Local Cannabis Co, Swampscott (Brandon confirmed). Bud's Goods Lakeville is its own store (MP281507).
 - Sheet paste store matching (v41): exact `name` or `apexName`; otherwise the review asks **"Did you mean <store (town)>?"** (`suggestBuyers` in shared.js: shared words in name/apexName/town, partial word starts) with Yes / another store / "No, it's a new store". Add is blocked until each is answered. No more silent new stores. **v48 remembers answers:** a Yes/other pick saves the sheet spelling on the buyer (`sheetNames`, normalized) and the card (`sheetName`); `buyerByName` checks those, so it's asked once per spelling. v49: one answer fills every line with the same name in that paste (`setPick`); `suggestBuyers` counts town-only words half and boosts stores that already have cards. Re-pasting cards already on the board also teaches the spelling (`learn`). A clear best guess (all words found, ≥0.25 ahead of the next) is pre-picked with a "Matched automatically: check" chip. Test: `tests/s_didyoumean.js`.
+- **Cases from Apex (Dec 1, v55):** many sheet lines have no "pull Nx", so cards had no cases. Claude filled 68 cards from Apex orders (`tests/apex_cases.js`: `POST /b-api/shipping-orders/paginated` {page:1, search:"NEA18486"} → uuid → `GET /b-api/shipping-orders/<uuid>`; cases = sum of `order_quantity` where `order_unit_measurement_id` 21 (case); matched the sheet on 18486/18487/18513). Saved as `cases` + `casesSrc: "apex"`, only where empty. Not derivable: NEA-to-NEA store transfers (18378/79, 18414/15, 18461–64) sold by single unit (14) or pound (6) with no case size. ~3 s per order; run it as a background job and poll (tool times out at 45 s). v55: a re-paste with no count on the line keeps the card's cases. Apex orders also carry `delivery_date` (not used yet). Brandon can ask "fill cases from Apex" in a chat to repeat.
+- Rise (Dec 1): cards say "Doesn't receive Fri" because Apex's Rise note says "Must schedule in Calendly … Mon–Thu 11am–4pm"; Apex has the Fri 12/4 orders dated Fri, so likely a Calendly-booked/emergency exception. Data is right; offered to soften the warning on placed/sent cards.
 - "Refresh from Apex" button: Brandon asked why; explained (re-pull new stores / changed hours). Not built unless he wants it.
 
 ## Route sheet build (Brandon asked Dec 1, all free)
