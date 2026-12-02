@@ -48,7 +48,7 @@ Repo is public: no passwords, driver names or employee IDs here.
 - Not testable here; syntax-checked only. Goal: a tag through plastic in 1–2 s. Brandon timed v31 at ~3 s or more, depending on angle and focus; the Pickup Board scanner (visual-shopping-list `app.js`, plain `det.detect(video)` at 720p, 4 retail formats) felt much faster, so v35 borrows that. If still slow, next ideas: 720p instead of 1080p for the untouched frames, drop Code 39, skip the contrast pass on phones where `bcs-favor` is full.
 
 ## Publishing
-- Edit, bump `VERSION` in `sw.js` (now `manifest-check-v50`), push. Rule changes also go in the Firebase console.
+- Edit, bump `VERSION` in `sw.js` (now `manifest-check-v51`), push. Rule changes also go in the Firebase console.
 - Demo mode: apiKey starting with "PASTE" in `shared.js`.
 - Claude can't type passwords or create accounts.
 
@@ -59,10 +59,10 @@ Repo is public: no passwords, driver names or employee IDs here.
 - Dec 1 (v36): `tests/p_prefs.js` passed: chips, editor save, wrong-day chip, review line + Mon warning, run carries only driver-facing prefs, phone banner + call button, no console errors. Barred-driver warning checked in node only (CSV uploads have no crew). `b_flow.js` times out on v35 too: its hard-coded 2026-10-27 no longer matches the demo plan (seeded on this week's Tuesday); fix the test dates.
 
 ## Done Dec 1 (v39)
-- `bash tests/run.sh` runs every demo test (makes `/tmp/hs-copy`, serves it with `tests/serve.js`, PASS/FAIL, logs in `/tmp/hs-logs`). All 16 pass (v49). Tests fake OSRM with `tests/osrm-stub.js` (wired in common.js and p_plan.js). b_flow now uses this week's Tuesday.
+- `bash tests/run.sh` runs every demo test (makes `/tmp/hs-copy`, serves it with `tests/serve.js`, PASS/FAIL, logs in `/tmp/hs-logs`). All 17 pass (v51). Tests fake OSRM with `tests/osrm-stub.js` (wired in common.js and p_plan.js). b_flow now uses this week's Tuesday.
 - Scanner A/B: open the app once with `?scan=fast` (remembered; `?scan=normal` turns it off): untouched frames go to the reader at 720p, camera stays 1080p. Title shows ⚡ when on. Default unchanged.
 - Route Board invoice review: "Copy text" button on "Text read from the file".
-- **Add from sheet failed at work** (Brandon: "attempted to read and failed", details unknown). v39 now shows the error, puts the pasted text in the box when nothing is read, and has "Copy paste for Claude" (text + HTML). Waiting on that paste to fix the parser.
+- "Copy paste for Claude" (text + HTML, now up to 200k chars of HTML) is how Brandon sends a paste; Claude can also read it straight off his clipboard (computer use, clipboard read).
 
 ## Add from sheet (v37, built Dec 1)
 - Route Board button "Add from sheet": Brandon copies cells from the work "Transport Schedule LIVE" sheet and pastes. The paste reads the clipboard's HTML table, so **cell colors come through: blue = FR, green = LV** (`colorOrigin`, pastel fills too); plain/typed text defaults to FR with a picker per row.
@@ -75,6 +75,7 @@ Repo is public: no passwords, driver names or employee IDs here.
 - Paste reader v38 (shared.js `sheetGrid`/`cellLines`/`parseSheet`): colors per line (Docs highlights; FR/LV beats the pink "pull" highlight), lines without "pull" (`Seekonk 18380`, `… 18434 V4`, `*p` → status), "FRIDAY 12/04/26 Berry White: …" on one line, bare codes like "YGP" as a truck, "Reserved" cell skipped, multi-line cells stand alone (no day carried in from the cell above).
 - Planner (shared.js `routeTimes`, `planRoutes`, `PLAN_DEFAULTS`; UI `openPlan` in routes.html): grid of days × trucks (default: days after today, all trucks), optional re-plan of cards already on those days. Day model: start 06:00, FR load 15 + 0.25/case (FR cases), Lakeville 15 min if any LV stops, stop 10 + 0.3/case (15–60), straight miles × 1.3 at 35 mph, back by 16:00; editable under "Times and speeds" and saved as `buyers/_start.plan` (Lakeville address geocoded into `plan.lv`; default = town center). Rules: receiving days, windows (waits if early, rejects if late), no-send drivers (crew from the day's sheet `crew`, else `trucks/<code>.crew`). Cheapest insertion (hardest stops first) then 2-opt. Sent cards are never touched. Preview shows ETAs, waits, "moved", and "Didn't fit" with reasons, then "Use this plan" saves day/truck/order.
 - Day view shows ~ETA chips (red if after the window) and a leave/Lakeville/back line; Copy stop list includes ETAs.
+- **v51 (Dec 1, from Brandon's real paste):** the full-week Doc table = row of day headings (Mon–Thu), row of multi-line order cells under them, then a row with Friday cells (own "FRIDAY … Truck:" line) + the undated block. Multi-line cells now take the day from a heading-only cell right above (`above`/`hdr` in `parseSheet`). "Reserved: DO NOT DRAFT" is just a note now (it used to drop the rest of the cell, i.e. the whole undated block); bare "Fall River 17568"/"Lakeville …" lines (reserved numbers) are skipped. Real paste: 87 lines read, every Mon–Fri line dated. Layout added to `tests/docs_paste.js`.
 - Tests: `tests/docs_paste.js`, `tests/p_plan.js` serve the repo through Playwright routing (no web server, demo mode by rewriting apiKey on the fly). Both pass. The older tests still need the http.server copy, which this workspace refused to start this session.
 - Known: insertion packs nearby stops onto as few truck-days as fit (empty truck-days are fine); no real drive times.
 
@@ -93,7 +94,7 @@ Repo is public: no passwords, driver names or employee IDs here.
 4. Optional: the same sheet on the driver's phone run screen.
 
 ## Then, with Brandon, in order
-0. **Get the failed transport paste:** paste again on v39 (hard refresh), click "Copy paste for Claude", paste it in the chat; fix `parseSheet`/`sheetGrid` from it and add it to `tests/docs_paste.js` (strip names if needed).
+0. **v51 paste check:** hard refresh, paste the whole transport table again: Mon–Thu lines should show their day, the undated block (Liberty Market, Hidden Wonders, Bud's Goods…) should come through, "Fall River 17568/17330" should not. Ask Brandon: are those bare "Fall River" numbers really the reserved ones?
 0a. **v38 paste + Plan routes:** at work, copy the undated lower-right block from the transport Doc, paste on the Route Board (check FR/LV per line), add addresses for new stores, then Plan routes and check the days/trucks/times make sense. Also paste a whole day column. Check FR/LV came from the colors, cases/trucks/days right, then paste again and confirm it updates rather than duplicates. Tell Claude any line it missed (copy the text).
 0b. **v36 store preferences:** fill in a few real stores on the Route Board (hours, call ahead, no-send drivers, extras), upload a run for one, check the review warnings and the phone banner/tap-to-call.
 1. **Fix what Brandon found testing** (v33–v35 passed a demo test, not tested at work yet). Ask for results first:

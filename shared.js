@@ -324,7 +324,8 @@ export function sheetGrid(text, html) {
 }
 // Lines: day headings ("MONDAY 12/07/26", maybe followed by a truck), truck headings ("W99: names", "Berry White: ...", or a bare code
 // like "YGP"), and invoices "<store> [bulk] <5-digit #> [pull <n>x [cases]] [status]". A cell with several lines (Docs) stands on its own;
-// one-line cells (Sheets) carry the day/truck down the column. "Reserved" cells are skipped.
+// one-line cells (Sheets) carry the day/truck down the column; a multi-line cell takes its day from a heading-only cell right above it.
+// "Reserved" lines are notes; bare "Fall River 17568" lines (reserved numbers) are skipped.
 // The office plans only its three vans: W99, Berry White (BW), White Widow (WW). Lines for any other truck on the transport
 // sheet (MMM, YGP, …) are skipped, and other trucks never show on the Route Board. No truck yet (Unscheduled) is fine.
 export const OUR_VANS = ["W99", "BW", "WW"];
@@ -338,9 +339,14 @@ export const isRetail = s => !s.bulk && !/^M[A-QS-Z]/i.test(String(s.license || 
 export const plannedTruck = t => { const c = String(t || "").trim().toUpperCase(); return !c || OUR_VANS.includes(c) || (DEMO && /^T\d$/.test(c)); };   // demo data uses T1, T2
 export function parseSheet(grid, year = new Date().getFullYear()) {
   const cols = [], out = [];
-  for (const row of grid) row.forEach((cell, c) => {
+  let above = [];                                                 // days from heading-only cells in the row above (Docs: "MONDAY 11/30/26" row over the orders)
+  for (const row of grid) { const hdr = []; row.forEach((cell, c) => {
     const lines = cell.lines || String(cell.text || "").split(/\n/).map(t => ({ text: t, bg: cell.bg, fg: cell.fg }));
-    const col = lines.length > 1 ? { day: "", truck: "", crew: [], skip: false } : (cols[c] ||= { day: "", truck: "", crew: [], skip: false });
+    const multi = lines.length > 1;
+    const col = multi ? { day: above[c] || "", truck: "", crew: [] } : (cols[c] ||= { day: "", truck: "", crew: [] });
+    const only = lines.map(l => String(l.text || "").trim()).filter(Boolean);
+    if (!multi && only.length === 1 && DOW.test(only[0]) && only[0].replace(DOW, "").trim().length < 3) {
+      const m = only[0].match(DOW); hdr[c] = `${m[4] ? (m[4].length === 2 ? "20" + m[4] : m[4]) : year}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`; }
     const truckLine = t => {
       let m = t.match(/^([A-Za-z][A-Za-z0-9 ]{1,20}?)\s*:\s*(.*)$/);
       if (m) { const k = m[1].trim().toLowerCase(), code = SHEET_TRUCKS[k] || (/^[a-z]{1,3}\d{1,4}$/i.test(m[1].trim()) ? m[1].trim().toUpperCase() : "");
@@ -352,19 +358,19 @@ export function parseSheet(grid, year = new Date().getFullYear()) {
       const t = String(ln.text || "").replace(/\s+/g, " ").trim(); if (!t) continue;
       let m = t.match(DOW);
       if (m) { const y = m[4] ? (m[4].length === 2 ? "20" + m[4] : m[4]) : String(year), rest = t.replace(DOW, "").trim();
-        col.day = `${y}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`; col.truck = ""; col.crew = []; col.skip = false;
+        col.day = `${y}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`; col.truck = ""; col.crew = [];
         if (rest.length < 3 || truckLine(rest)) continue; }
-      if (/^reserved\b/i.test(t)) { col.skip = true; continue; }
-      if (col.skip || truckLine(t)) continue;
+      if (/^reserved\b/i.test(t) || truckLine(t)) continue;       // "Reserved: DO NOT DRAFT" is a note; orders after it still count
       m = t.match(INV);
       if (!m) continue;                                           // notes, placeholders without an invoice #
+      if (/^(fall river|lakeville)$/.test(normName(m[1]))) continue;   // reserved numbers ("Fall River 17568"): our own site, not a store
       const r = m[4].replace(/^[\s*^]+/, "").match(/^(?:pull\s+(\d+)\s*x\b\s*(?:(\d+)\b)?\s*(?:cases?\b)?)?\s*(.*)$/i);
       const origin = colorOrigin(ln.bg) || colorOrigin(ln.fg) || colorOrigin(cell.bg) || colorOrigin(cell.fg);
       if (!plannedTruck(col.truck)) continue;                    // not one of our three vans
       out.push({ day: col.day, truck: col.truck, crew: col.crew.slice(), name: m[1].trim(), bulk: !!m[2], invoiceNo: m[3], pulls: r[1] ? +r[1] : null,
         cases: r[2] ? +r[2] : null, status: (r[3] || "").trim().toLowerCase(), origin });
     }
-  });
+  }); above = hdr; }
   return out;
 }
 export const normName = s => String(s || "").toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").trim();

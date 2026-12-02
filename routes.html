@@ -1100,7 +1100,7 @@ function openSheet() {
     if (drafts.length === n) { box.value = text || ""; msg.textContent = "Nothing new read. The pasted text is in the box above; fix it and click Read typed text, or click \"Copy paste for Claude\" and paste it in the chat."; }
   };
   const copyBtn = h("button", { type: "button", hidden: true, onclick: async () => {
-    const t = "HANDSCAN PASTE\n--- text ---\n" + last.text + "\n--- html (" + last.html.length + " chars) ---\n" + last.html.slice(0, 60000);
+    const t = "HANDSCAN PASTE\n--- text ---\n" + last.text + "\n--- html (" + last.html.length + " chars) ---\n" + last.html.slice(0, 200000);
     try { await navigator.clipboard.writeText(t); flash("Copied. Paste it in the chat with Claude."); } catch (e) { box.value = t; box.select(); msg.textContent = "Copy was blocked: the text is in the box, press Ctrl+C."; } } }, "Copy paste for Claude");
   const box = h("textarea", { rows: 4, placeholder: "Click here and paste (Ctrl+V) the cells you copied from the transport sheet",
     onpaste: e => { const cd = e.clipboardData; if (!cd) return; e.preventDefault(); tryRead(cd.getData("text/plain"), cd.getData("text/html")); } });
