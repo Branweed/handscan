@@ -915,7 +915,14 @@ function openSheet() {
   let drafts = [];
   const list = h("div", { style: { display: "flex", flexDirection: "column", gap: "8px" } }), msg = h("div", { class: "err" }), info = h("div", { class: "meta" });
   const addBtn = h("button", { class: "primary", type: "button", onclick: () => save() }, "Add to board");
-  const buyerByName = n => Object.entries(R.buyers).find(([k, b]) => !k.startsWith("_") && ((b.name && normName(b.name) === normName(n)) || (b.apexName && normName(b.apexName) === normName(n))));
+  // Exact name, Apex name, or a sheet name answered before (saved on the buyer as sheetNames, or on an earlier card as sheetName).
+  const buyerByName = n => { const q = normName(n);
+    const hit = Object.entries(R.buyers).find(([k, b]) => !k.startsWith("_") && b && ((b.name && normName(b.name) === q) || (b.apexName && normName(b.apexName) === q) || (b.sheetNames || []).includes(q)));
+    if (hit) return hit;
+    const card = R.stops.find(s => s.sheetName && normName(s.sheetName) === q && s.buyerKey && R.buyers[s.buyerKey]);
+    return card ? [card.buyerKey, R.buyers[card.buyerKey]] : null; };
+  // A clear best guess (every word found, well ahead of the next) is picked for Brandon; he can still change it.
+  const autoPick = sg => sg[0] && sg[0].score >= 1 && (!sg[1] || sg[0].score - sg[1].score >= 0.25) ? sg[0].key : "";
   function read(text, html) {
     const rows = parseSheet(sheetGrid(text, html), R.week.getFullYear());
     const seen = new Set(drafts.map(d => invKey(d.invoiceNo)));
@@ -924,9 +931,11 @@ function openSheet() {
       const old = R.stops.find(s => s.invoiceNo && invKey(s.invoiceNo) === invKey(x.invoiceNo)), b = buyerByName(x.name);
       drafts.push({ ...x, use: true, origin: x.origin || (old && old.origin) || "FR", colored: !!x.origin, oldId: old ? old.id : "", known: !!b, cases: x.cases ?? "",
         sugg: b || old ? [] : suggestBuyers(x.name, R.buyers), pick: "" });   // pick: buyer key, "new", or "" (not answered yet)
+      const dr = drafts[drafts.length - 1]; dr.pick = dr.auto = autoPick(dr.sugg);
     }
     const colored = rows.some(x => x.origin);
-    info.textContent = rows.length ? `Read ${rows.length} invoice${rows.length === 1 ? "" : "s"}.` + (colored ? " FR/LV taken from the cell colors." : " No cell colors came through, so check FR/LV (set to FR).")
+    const nAuto = drafts.filter(d => d.auto).length, nAsk = drafts.filter(d => !d.known && !d.oldId && !d.pick).length;
+    info.textContent = rows.length ? `Read ${rows.length} invoice${rows.length === 1 ? "" : "s"}.` + (nAuto ? ` ${nAuto} store${nAuto === 1 ? "" : "s"} matched automatically (marked "check").` : "") + (nAsk ? ` ${nAsk} need an answer.` : "") + (colored ? " FR/LV taken from the cell colors." : " No cell colors came through, so check FR/LV (set to FR).")
       : "No invoice lines found. Copy the cells straight from the sheet (lines look like: Store 12345 pull 1x 40).";
     redraw();
   }
@@ -936,7 +945,7 @@ function openSheet() {
     return h("div", { class: "draft" + (d.use ? "" : " off") },
       h("div", { class: "rb" },
         h("label", { class: "chk" }, h("input", { type: "checkbox", checked: d.use, onchange: e => { d.use = e.target.checked; redraw(); } }), h("b", null, d.name + " · " + d.invoiceNo)),
-        h("span", { class: "chips" }, d.oldId ? chip("On the board: will update") : null, d.known ? chip("Known store") : d.pick && d.pick !== "new" ? chip("Matched") : d.pick === "new" ? chip("New store: add address later", "bad") : null,
+        h("span", { class: "chips" }, d.oldId ? chip("On the board: will update") : null, d.known ? chip("Known store") : d.pick && d.pick === d.auto ? chip("Matched automatically: check") : d.pick && d.pick !== "new" ? chip("Matched") : d.pick === "new" ? chip("New store: add address later", "bad") : null,
           d.bulk ? chip("bulk") : null, d.status ? chip(d.status) : null)),
       askRow(d),
       h("div", { class: "dgrid" }, lab("Store", bind("name")), lab("Day", bind("day", { type: "date" })), lab("Truck", bind("truck", { list: "trucklist", style: "text-transform:uppercase" })),
@@ -961,6 +970,12 @@ function openSheet() {
     const n = drafts.filter(d => d.use).length;
     addBtn.textContent = n ? `Add ${n} to board` : "Add to board"; addBtn.disabled = !n;
   }
+  // Remember how the sheet spells a store (buyers/{key}.sheetNames) so it's never asked again. Re-pasting cards already on the board teaches it too.
+  async function learn(key, name) {
+    const b = R.buyers[key], q = normName(name); if (!b || !q) return;
+    const seen = b.sheetNames || [];
+    if (q !== normName(b.name) && q !== normName(b.apexName) && !seen.includes(q)) { b.sheetNames = [...seen, q]; await R.store.saveBuyer(key, { sheetNames: b.sheetNames }); }
+  }
   async function save() {
     const use = drafts.filter(d => d.use && String(d.name).trim());
     const open = use.filter(d => !d.known && !d.oldId && !d.pick);
@@ -974,15 +989,16 @@ function openSheet() {
         const extra = { cases, status: d.status || "", origin: d.origin || "FR", bulk: !!d.bulk, crew: d.crew || [] };
         const old = d.oldId && R.stops.find(s => s.id === d.oldId);
         if (old) {
-          const patch = { ...extra, day, truck };
+          const patch = { ...extra, day, truck, sheetName: String(d.name).trim() };
+          await learn(old.buyerKey, d.name);
           if ((old.day || "") !== day || (old.truck || "") !== truck) patch.order = order(day, truck);
           await R.store.updateRouteStop(old.id, patch); updated++; continue;
         }
         const name = String(d.name).trim(), hit = d.pick && d.pick !== "new" && R.buyers[d.pick] ? [d.pick, R.buyers[d.pick]] : buyerByName(name);
         let key, b;
-        if (hit) [key, b] = hit; else { key = buyerKey("", name); b = { name }; await R.store.saveBuyer(key, { name, license: "" }); R.buyers[key] ||= b; }
+        if (hit) { [key, b] = hit; await learn(key, name); } else { key = buyerKey("", name); b = { name }; await R.store.saveBuyer(key, { name, license: "" }); R.buyers[key] ||= b; }
         await R.store.addRouteStop({ buyerKey: key, name: b.name || name, license: b.license || "", address: b.address || "", invoiceNo: d.invoiceNo,
-          day, truck, order: order(day, truck), ...extra, pasteId, pasteAt });
+          day, truck, order: order(day, truck), ...extra, sheetName: name, pasteId, pasteAt });
         added++;
       }
       closeDialog(); flash([added ? `Added ${added}` : "", updated ? `updated ${updated}` : ""].filter(Boolean).join(", ") + " from the sheet.");
