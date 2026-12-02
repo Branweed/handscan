@@ -125,6 +125,7 @@ async function firebaseStore() {
     async addRouteStop(d) { const r = await F.addDoc(F.collection(db, "routeStops"), { ...d, createdAt: Date.now(), updatedAt: Date.now() }); return r.id; },
     updateRouteStop: (id, patch) => F.updateDoc(F.doc(db, "routeStops", id), { ...patch, updatedAt: Date.now() }),
     deleteRouteStop: id => F.deleteDoc(F.doc(db, "routeStops", id)),
+    restoreRouteStop: (id, d) => F.setDoc(F.doc(db, "routeStops", id), d),   // Undo: put a card back exactly as it was
   };
 }
 
@@ -222,6 +223,7 @@ function demoStore(role) {
     async addRouteStop(d) { const id = uid("r"); routes().stops[id] = { ...d, createdAt: Date.now(), updatedAt: Date.now() }; save(); return id; },
     async updateRouteStop(id, patch) { const x = routes().stops[id]; if (x) Object.assign(x, patch, { updatedAt: Date.now() }); save(); },
     async deleteRouteStop(id) { delete routes().stops[id]; save(); },
+    async restoreRouteStop(id, d) { routes().stops[id] = { ...d }; save(); },
   };
   function routes() { return (st.routes ||= seedRoutes()); }
 }

@@ -24,6 +24,7 @@ Repo is public: no passwords, driver names or employee IDs here.
 - Add invoices: Apex invoice PDFs (read by `parseManifestFile`, then `readInvoice` in routes.html for Buyer/Ship To/License/Invoice #/Delivery date), pasted email text, .eml, or by hand. Review before adding.
 - **Only three vans are planned** (v42): W99, Berry White (BW), White Widow (WW) = `OUR_VANS` in shared.js. Sheet lines under any other truck (MMM, YGP…) are skipped; other trucks never show in truck lists, Plan routes or the board (demo mode also allows T1/T2).
 - Removing (v44): ✕ on each card (click, then "Remove?" within 3 s; none on sent cards). "Remove a paste" (board header) lists sheet pastes by time (`pasteId`/`pasteAt` saved on new pasted cards; older pasted cards = "Earlier pastes", found by having a `bulk` field) and removes all unsent cards of one. Test `tests/s_remove.js`.
+- Undo + Remove all (v45): `remember(label, cards)` snapshots cards before ✕, Remove a paste, Remove all, editor Remove/Save, drag to a day, ▲▼/Suggest order, truck assign, Use this plan; "↶ Undo <what>" button (board bar + green banner) or Ctrl+Z restores them via `restoreRouteStop` (setDoc, same id), last 20, this tab only (lost on reload). "Remove all" (board bar): this week + Unscheduled, or every week; sent cards stay. Sheet-paste adds aren't undoable. Test `tests/s_undo.js`.
 - Week board: Unscheduled + Mon–Fri. **No weekend deliveries ever** (v41): no Sat/Sun column or receiving-day boxes; `recvDaysText`/`receivesOn` ignore Sat/Sun (Apex data may still hold them); drag cards to days. A card dropped on a one-truck day joins that truck.
 - Day view: per-truck tabs, stop list with ▲▼, Suggest stop order (nearest + 2-opt, straight-line), Open in Google Maps (9 waypoints per link, splits into parts), Copy stop list, OpenStreetMap map via Leaflet (jsdelivr), drag a pin to fix a location.
 - Addresses are looked up with OpenStreetMap Nominatim (1/s, saved on the buyer; ", MA" added; falls back to the town).
@@ -45,7 +46,7 @@ Repo is public: no passwords, driver names or employee IDs here.
 - Not testable here; syntax-checked only. Goal: a tag through plastic in 1–2 s. Brandon timed v31 at ~3 s or more, depending on angle and focus; the Pickup Board scanner (visual-shopping-list `app.js`, plain `det.detect(video)` at 720p, 4 retail formats) felt much faster, so v35 borrows that. If still slow, next ideas: 720p instead of 1080p for the untouched frames, drop Code 39, skip the contrast pass on phones where `bcs-favor` is full.
 
 ## Publishing
-- Edit, bump `VERSION` in `sw.js` (now `manifest-check-v44`), push. Rule changes also go in the Firebase console.
+- Edit, bump `VERSION` in `sw.js` (now `manifest-check-v45`), push. Rule changes also go in the Firebase console.
 - Demo mode: apiKey starting with "PASTE" in `shared.js`.
 - Claude can't type passwords or create accounts.
 
@@ -56,7 +57,7 @@ Repo is public: no passwords, driver names or employee IDs here.
 - Dec 1 (v36): `tests/p_prefs.js` passed: chips, editor save, wrong-day chip, review line + Mon warning, run carries only driver-facing prefs, phone banner + call button, no console errors. Barred-driver warning checked in node only (CSV uploads have no crew). `b_flow.js` times out on v35 too: its hard-coded 2026-10-27 no longer matches the demo plan (seeded on this week's Tuesday); fix the test dates.
 
 ## Done Dec 1 (v39)
-- `bash tests/run.sh` runs every demo test (makes `/tmp/hs-copy`, serves it with `tests/serve.js`, PASS/FAIL, logs in `/tmp/hs-logs`). All 14 pass (v44). Tests fake OSRM with `tests/osrm-stub.js` (wired in common.js and p_plan.js). b_flow now uses this week's Tuesday.
+- `bash tests/run.sh` runs every demo test (makes `/tmp/hs-copy`, serves it with `tests/serve.js`, PASS/FAIL, logs in `/tmp/hs-logs`). All 15 pass (v45). Tests fake OSRM with `tests/osrm-stub.js` (wired in common.js and p_plan.js). b_flow now uses this week's Tuesday.
 - Scanner A/B: open the app once with `?scan=fast` (remembered; `?scan=normal` turns it off): untouched frames go to the reader at 720p, camera stays 1080p. Title shows ⚡ when on. Default unchanged.
 - Route Board invoice review: "Copy text" button on "Text read from the file".
 - **Add from sheet failed at work** (Brandon: "attempted to read and failed", details unknown). v39 now shows the error, puts the pasted text in the box when nothing is read, and has "Copy paste for Claude" (text + HTML). Waiting on that paste to fix the parser.

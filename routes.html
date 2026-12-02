@@ -86,7 +86,7 @@ import * as P from "./manifest-parser.js";
 
 const root = document.getElementById("app"), $ = id => document.getElementById(id), dlg = $("dlg");
 const R = { store: null, user: undefined, profile: undefined, loaded: false, buyers: {}, stops: [], trucks: [], truckCrew: {}, driverNames: [], start: null,
-  week: mondayOf(new Date()), view: "board", day: "", truck: "", loop: true, error: "", flash: "", unsub: {},
+  week: mondayOf(new Date()), view: "board", day: "", truck: "", loop: true, error: "", flash: "", unsub: {}, undo: [],
   map: null, layer: null, fitFor: "", mapEl: h("div", { id: "map" }), geoQ: [], geoRunning: false, geoTried: new Set() };
 
 (async () => {
@@ -115,6 +115,21 @@ function onErr(e) {
     : friendlyError(e);
   R.loaded = true; render();
 }
+// Undo (v45): before cards are removed or moved, keep a copy of them. ↶ Undo (or Ctrl+Z) puts the last change back, up to 20 changes.
+function remember(label, list) {
+  const snap = list.filter(Boolean).map(s => { const { id, _pending, ...d } = s; return { id, d: JSON.parse(JSON.stringify(d)) }; });
+  if (!snap.length) return;
+  R.undo.push({ label, snap }); if (R.undo.length > 20) R.undo.shift();
+}
+async function undo() {
+  const u = R.undo.pop(); if (!u) return;
+  try { await Promise.all(u.snap.map(x => R.store.restoreRouteStop(x.id, x.d))); flash("Undone: " + u.label); }
+  catch (e) { R.undo.push(u); onErr(e); }
+}
+document.addEventListener("keydown", e => {
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z" && R.undo.length && !document.querySelector("dialog[open]") && !/^(INPUT|TEXTAREA|SELECT)$/.test((e.target || {}).tagName || "")) { e.preventDefault(); undo(); }
+});
+function undoBtn() { const u = R.undo[R.undo.length - 1]; return u ? h("button", { class: "small", title: "Ctrl+Z", onclick: undo }, "↶ Undo " + u.label) : null; }
 function flash(t) { R.flash = t; render(); setTimeout(() => { if (R.flash === t) { R.flash = ""; render(); } }, 2500); }
 
 /* ---------------- dates ---------------- */
@@ -181,7 +196,7 @@ function render() {
   swap(root, h("div", null,
     R.store.demo ? h("div", { class: "banner" }, "Demo mode: sample invoices, and everything stays in this browser.") : null,
     R.error ? h("div", { class: "banner bad" }, R.error, h("button", { class: "small", onclick: () => { R.error = ""; render(); } }, "OK")) : null,
-    R.flash ? h("div", { class: "banner ok" }, R.flash) : null,
+    R.flash ? h("div", { class: "banner ok" }, R.flash, R.flash.startsWith("Undone") ? null : undoBtn()) : null,
     R.view === "day" ? dayView() : boardView()));
   if (R.view === "day") requestAnimationFrame(drawMap);
 }
@@ -198,10 +213,12 @@ function boardView() {
       h("span", { class: "wk" }, "Week of " + R.week.toLocaleDateString(undefined, { month: "short", day: "numeric" })),
       h("button", { class: "small", "aria-label": "Next week", onclick: () => { R.week = addDays(R.week, 7); render(); } }, "›"),
       thisWeek ? null : h("button", { class: "small ghost", onclick: () => { R.week = mondayOf(new Date()); render(); } }, "This week"),
+      undoBtn(),
       h("span", { style: { flex: "1" } }),
       h("button", { class: "small", onclick: editStart }, R.start ? "Trucks leave from " + R.start.name : "Set where trucks leave from"),
       h("button", { class: "small", onclick: openSheet }, "Add from sheet"),
       R.stops.some(s => s.pasteId || "bulk" in s) ? h("button", { class: "small", onclick: openPastes }, "Remove a paste") : null,
+      R.stops.some(s => !s.sentRunId) ? h("button", { class: "small", onclick: openRemoveAll }, "Remove all") : null,
       h("button", { class: "small", onclick: () => openPlan("") }, "Plan routes"),
       h("button", { class: "small primary", onclick: openAdd }, "Add invoices")),
     R.stops.length ? null : h("div", { class: "card empty" }, "No invoices yet. Click Add invoices and choose the Apex invoice PDFs, or paste an email."),
@@ -236,10 +253,32 @@ function xBtn(s) {
       e.stopPropagation();
       if (!b.classList.contains("sure")) { b.classList.add("sure"); b.textContent = "Remove?"; setTimeout(() => { b.classList.remove("sure"); b.textContent = "✕"; }, 3000); return; }
       b.disabled = true;
+      remember("remove " + nameOf(s), [s]);
       try { await R.store.deleteRouteStop(s.id); flash(`Removed ${nameOf(s)}${s.invoiceNo ? " · " + s.invoiceNo : ""}.`); } catch (err) { flash(friendlyError(err)); b.disabled = false; }
     } }, "✕");
   b.draggable = false;
   return b;
+}
+// Remove all (v45): every card not yet sent to a truck, either this week's board (Unscheduled + Mon–Fri) or every week. Undo puts them back.
+function openRemoveAll() {
+  const days = new Set([0, 1, 2, 3, 4].map(i => iso(addDays(R.week, i))));
+  const week = R.stops.filter(s => !s.sentRunId && (!s.day || days.has(s.day))), all = R.stops.filter(s => !s.sentRunId);
+  const sent = R.stops.length - all.length, msg = h("div", { class: "err" });
+  const opt = (label, list) => {
+    const btn = h("button", { type: "button", class: "danger", disabled: !list.length, onclick: async () => {
+      if (btn.dataset.sure !== "1") { btn.dataset.sure = "1"; btn.textContent = `Yes, remove ${list.length}`; return; }
+      btn.disabled = true; btn.textContent = "Removing…";
+      remember(`remove ${list.length} card${list.length === 1 ? "" : "s"}`, list);
+      try { await Promise.all(list.map(s => R.store.deleteRouteStop(s.id))); closeDialog(); flash(`Removed ${list.length} card${list.length === 1 ? "" : "s"}. Click Undo to put them back.`); }
+      catch (e) { msg.textContent = friendlyError(e); btn.disabled = false; }
+    } }, `Remove ${list.length}`);
+    return h("div", { class: "card" }, h("div", { class: "rb" }, h("b", null, label), btn));
+  };
+  openDialog(h("div", { class: "dbody" }, h("h2", { class: "title" }, "Remove all cards"),
+    h("p", { class: "meta" }, "Buyers, addresses and store preferences stay. " + (sent ? `${sent} card${sent === 1 ? "" : "s"} already sent to a truck stay. ` : "") + "You can undo this."),
+    opt("This week + Unscheduled (week of " + R.week.toLocaleDateString(undefined, { month: "short", day: "numeric" }) + ")", week),
+    all.length !== week.length ? opt("Every week", all) : null, msg,
+    h("div", { class: "btns" }, h("button", { type: "button", onclick: closeDialog }, "Close"))));
 }
 // Remove a whole paste from the transport sheet (cards already sent to a truck stay).
 function openPastes() {
@@ -256,7 +295,8 @@ function openPastes() {
     const btn = h("button", { type: "button", disabled: !left.length, onclick: async () => {
       if (btn.dataset.sure !== "1") { btn.dataset.sure = "1"; btn.textContent = `Yes, remove ${left.length}`; btn.classList.add("danger"); return; }
       btn.disabled = true; btn.textContent = "Removing…";
-      try { for (const s of left) await R.store.deleteRouteStop(s.id); closeDialog(); flash(`Removed ${left.length} card${left.length === 1 ? "" : "s"} from that paste.`); }
+      remember(`remove ${left.length} pasted card${left.length === 1 ? "" : "s"}`, left);
+      try { await Promise.all(left.map(s => R.store.deleteRouteStop(s.id))); closeDialog(); flash(`Removed ${left.length} card${left.length === 1 ? "" : "s"} from that paste.`); }
       catch (e) { msg.textContent = friendlyError(e); btn.disabled = false; }
     } }, `Remove ${left.length}`);
     return h("div", { class: "card" }, h("div", { class: "rb" }, h("b", null, when(g.at)), btn),
@@ -272,6 +312,7 @@ async function moveTo(id, day) {
   if (!s || (s.day || "") === day) return;
   let truck = s.truck || "";
   if (!truck && day) { const ts = [...new Set(dayStops(day).map(x => x.truck || ""))]; if (ts.length === 1 && ts[0]) truck = ts[0]; }   // a day on one truck: join it
+  remember("move " + nameOf(s), [s]);
   try { await R.store.updateRouteStop(id, { day, truck, order: nextOrder(day, truck) }); } catch (e) { onErr(e); }
 }
 
@@ -321,6 +362,7 @@ function assignTruck(list) {
       const code = t.value.trim().toUpperCase();
       if (!code) return;
       const base = nextOrder(R.day, code);
+      remember("truck change", list);
       try { await Promise.all(list.map((s, k) => R.store.updateRouteStop(s.id, { truck: code, order: base + k }))); R.truck = code; render(); } catch (err) { onErr(err); }
     } }, h("span", { class: "meta" }, "Put these stops on truck"), t, h("button", { class: "small" }, "Assign"), truckList());
 }
@@ -336,7 +378,7 @@ function stopRow(s, i, list, T) {
       h("button", { class: "small", "aria-label": "Move down", disabled: i === list.length - 1, onclick: () => reorder(list, i, i + 1) }, "▼")));
 }
 function reorder(list, i, j) { const a = list.slice(); [a[i], a[j]] = [a[j], a[i]]; saveOrder(a); }
-function saveOrder(arr) { return Promise.all(arr.map((s, k) => (s.order === k ? null : R.store.updateRouteStop(s.id, { order: k })))).catch(onErr); }
+function saveOrder(arr) { remember("stop order", arr.filter((s, k) => s.order !== k)); return Promise.all(arr.map((s, k) => (s.order === k ? null : R.store.updateRouteStop(s.id, { order: k })))).catch(onErr); }
 
 async function suggest() {
   if (!hasLL(R.start)) { editStart(); return; }
@@ -512,6 +554,7 @@ function editStop(id) {
       const day = f.day.value || "", truck = f.truck.value.trim().toUpperCase();
       const sp = { buyerKey: key, name, license, address, invoiceNo: f.invoiceNo.value.trim(), day, truck };
       if (day !== (s.day || "") || truck !== (s.truck || "")) sp.order = nextOrder(day, truck);
+      remember("edit " + (name || nameOf(s)), [s]);
       try { await R.store.saveBuyer(key, bp); await R.store.updateRouteStop(id, sp); closeDialog(); }
       catch (err) { msg.textContent = friendlyError(err); }
     } },
@@ -533,6 +576,7 @@ function editStop(id) {
       h("span", { style: { flex: "1" } }),
       h("button", { type: "button", class: "danger", onclick: async () => {
         if (!confirm("Remove this invoice from the board? The buyer's profile and notes stay.")) return;
+        remember("remove " + nameOf(s), [s]);
         try { await R.store.deleteRouteStop(id); closeDialog(); } catch (err) { msg.textContent = friendlyError(err); }
       } }, "Remove from board"))));
 }
@@ -825,6 +869,7 @@ function openPlan(onlyDay) {
   }
   async function apply() {
     let n = 0;
+    remember("plan", result.routes.flatMap(r => r.stops.map(p => R.stops.find(x => x.id === p.id))));
     try {
       for (const r of result.routes) for (const [k, p] of r.stops.entries()) {
         const s = R.stops.find(x => x.id === p.id);
