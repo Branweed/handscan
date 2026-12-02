@@ -82,7 +82,7 @@ pre.raw{white-space:pre-wrap;font-size:12px;max-height:240px;overflow:auto;backg
 <main id="app"><div class="empty">Loading…</div></main>
 <dialog id="dlg"></dialog>
 <script type="module">
-import { h, swap, uid, friendlyError, ORIGINS, buyerKey, fmtDate, DAY_SHORT, fmtWindow, recvDaysText, receivesOn, personKey, sheetGrid, parseSheet, normName, suggestBuyers, plannedTruck, loadRoadTimes, roadMissing, roadMin, roadRoute, fmtClock, routeTimes, planRoutes, planCfg, PLAN_DEFAULTS, hhmm, clockOf } from "./shared.js";
+import { h, swap, uid, friendlyError, ORIGINS, buyerKey, fmtDate, DAY_SHORT, fmtWindow, recvDaysText, receivesOn, personKey, sheetGrid, parseSheet, normName, suggestBuyers, plannedTruck, vanRunsOn, isRetail, loadRoadTimes, roadMissing, roadMin, roadRoute, fmtClock, routeTimes, planRoutes, planCfg, PLAN_DEFAULTS, hhmm, clockOf } from "./shared.js";
 import { createStore } from "./store.js";
 import * as P from "./manifest-parser.js";
 
@@ -797,10 +797,10 @@ function openAdd() {
 
 
 /* ---------------- Plan routes: day, truck and stop order from location and store preferences ---------------- */
-const planStop = s => { const b = buyerOf(s); return { id: s.id, lat: b.lat, lng: b.lng, cases: s.cases, origin: s.origin || "FR", winFrom: b.winFrom, winTo: b.winTo, recvDays: b.recvDays, noDrivers: b.noDrivers }; };
+const planStop = s => { const b = buyerOf(s); return { id: s.id, lat: b.lat, lng: b.lng, cases: s.cases, origin: s.origin || "FR", winFrom: b.winFrom, winTo: b.winTo, recvDays: b.recvDays, noDrivers: b.noDrivers, retail: isRetail({ bulk: s.bulk, license: s.license || b.license }) }; };
 // One planner stop per combined stop: parts keep each invoice's cases and FR/LV so loading times stay right.
 const visitStop = g => g.length > 1 ? { ...planStop(g[0]), ids: g.map(x => x.id), cases: casesOf(g) || null, origin: g.some(x => (x.origin || "FR") === "FR") ? "FR" : "LV",
-  parts: g.map(x => ({ cases: x.cases, origin: x.origin || "FR" })) } : { ...planStop(g[0]), ids: [g[0].id] };
+  retail: g.every(x => planStop(x).retail), parts: g.map(x => ({ cases: x.cases, origin: x.origin || "FR" })) } : { ...planStop(g[0]), ids: [g[0].id] };
 const truckCodes = () => [...new Set([...R.trucks, ...R.stops.map(s => s.truck)].filter(Boolean).filter(plannedTruck))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 const crewOf = (day, truck) => { const c = [...new Set(truckStops(day, truck).flatMap(s => s.crew || []))]; return c.length ? c : (R.truckCrew[truck] || []); };
 const tclock = m => fmtClock(clockOf(m));
@@ -826,7 +826,7 @@ function openPlan(onlyDay) {
   if (!hasLL(R.start)) { editStart(); return; }
   const today = iso(new Date()), days = onlyDay ? [onlyDay] : [0, 1, 2, 3, 4].map(i => iso(addDays(R.week, i)));
   const trucks = truckCodes(), cfg = planCfg(R.start.plan), on = {};
-  for (const d of days) { const used = [...new Set(dayStops(d).map(s => s.truck).filter(Boolean))]; on[d] = new Set(onlyDay ? (used.length ? used : trucks) : d > today ? trucks : []); }
+  for (const d of days) { const used = [...new Set(dayStops(d).map(s => s.truck).filter(Boolean))]; const runs = trucks.filter(t => vanRunsOn(t, d)); on[d] = new Set(onlyDay ? (used.length ? used : runs) : d > today ? runs : []); }
   let replan = !!onlyDay, result = null;
   const msg = h("div", { class: "err" }), out = h("div"), body = h("div");
   const num = (k, w = "70px") => h("input", { type: "number", step: "any", value: cfg[k], style: `max-width:${w}`, oninput: e => { cfg[k] = e.target.value === "" ? PLAN_DEFAULTS[k] : +e.target.value; } });
@@ -840,6 +840,7 @@ function openPlan(onlyDay) {
       h("table", { class: "pgrid" }, h("tr", null, h("th"), trucks.map(t => h("th", null, t))),
         days.map(d => h("tr", null, h("td", null, dayLabel(d) + (dayStops(d).length ? ` (${dayStops(d).length})` : "")),
           trucks.map(t => h("td", null, h("input", { type: "checkbox", checked: on[d].has(t), "aria-label": dayLabel(d) + " " + t, onchange: e => { e.target.checked ? on[d].add(t) : on[d].delete(t); } })))))),
+      trucks.includes("WW") ? h("p", { class: "meta" }, "White Widow is ticked Mondays (instead of W99) and Fridays (instead of Berry White) and only gets retail drops. Tick other boxes to change a day.") : null,
       trucks.length ? null : h("p", { class: "err" }, "No trucks yet. Add them on the Office page (Trucks & phones)."),
       h("label", { class: "chk" }, h("input", { type: "checkbox", checked: replan, onchange: e => { replan = e.target.checked; } }),
         onlyDay ? "Re-plan cards already on a truck this day" : "Also re-plan cards already on these days (they keep their day, truck and order can change)"),

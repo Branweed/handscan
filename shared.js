@@ -328,6 +328,13 @@ export function sheetGrid(text, html) {
 // The office plans only its three vans: W99, Berry White (BW), White Widow (WW). Lines for any other truck on the transport
 // sheet (MMM, YGP, …) are skipped, and other trucks never show on the Route Board. No truck yet (Unscheduled) is fine.
 export const OUR_VANS = ["W99", "BW", "WW"];
+// White Widow only does retail drops and runs Mondays (instead of W99) and Fridays (instead of Berry White). Days 1 = Mon … 5 = Fri.
+// Used for the Plan routes defaults (boxes can still be ticked by hand) and the retail-only rule.
+export const VAN_DAYS = { W99: [2, 3, 4, 5], BW: [1, 2, 3, 4], WW: [1, 5] };
+export const RETAIL_ONLY = ["WW"];
+export const vanRunsOn = (truck, day) => { const d = VAN_DAYS[String(truck || "").toUpperCase()]; return !d || d.includes(new Date(day + "T12:00").getDay()); };
+// Retail drop = not a bulk order and not a non-retail license (MP, MC…). No license: retail unless bulk.
+export const isRetail = s => !s.bulk && !/^M[A-QS-Z]/i.test(String(s.license || "").trim());
 export const plannedTruck = t => { const c = String(t || "").trim().toUpperCase(); return !c || OUR_VANS.includes(c) || (DEMO && /^T\d$/.test(c)); };   // demo data uses T1, T2
 export function parseSheet(grid, year = new Date().getFullYear()) {
   const cols = [], out = [];
@@ -459,10 +466,11 @@ export function routeTimes(stops, start, cfg) {
   return { eta, late, wait, leaveFR, lvAt, leaveLV: lv.length ? lvAt + c.lvLoad : null, back, over: back > backBy, ok: !late.some(Boolean) && back <= backBy, road };
 }
 // Puts stops on days and trucks. routes: [{ day, truck, crew: [names], stops: [fixed stops, in order] }].
-// pool: [{ id, lat, lng, cases, origin, winFrom, winTo, recvDays, noDrivers, day? (only that day) }]. Cheapest insertion, then 2-opt per route.
+// pool: [{ id, lat, lng, cases, origin, winFrom, winTo, recvDays, noDrivers, retail, day? (only that day) }]. Cheapest insertion, then 2-opt per route.
 export function planRoutes(routes, pool, start, cfg) {
   const R = routes.map(r => ({ ...r, stops: r.stops.slice() })), cost = st => routeTimes(st, start, cfg);
-  const fits = (r, s) => (!s.day || s.day === r.day) && receivesOn(s, r.day) && !barredDrivers(s, r.crew).length;
+  const okTruck = (r, s) => s.retail !== false || !RETAIL_ONLY.includes(String(r.truck).toUpperCase());
+  const fits = (r, s) => (!s.day || s.day === r.day) && receivesOn(s, r.day) && okTruck(r, s) && !barredDrivers(s, r.crew).length;
   const unplaced = [], has = s => typeof s.lat === "number" && typeof s.lng === "number";
   const todo = pool.filter(s => { if (!has(s)) { unplaced.push({ s, why: "No map location yet (add the address)" }); return false; } return true; });
   const opts = s => R.filter(r => fits(r, s)).length, far = s => geoMiles(start, s);
@@ -480,6 +488,7 @@ export function planRoutes(routes, pool, start, cfg) {
     if (best) { best.r.stops = best.st; continue; }
     const why = !R.some(r => (!s.day || s.day === r.day)) ? "Its day isn't being planned"
       : !R.some(r => (!s.day || s.day === r.day) && receivesOn(s, r.day)) ? "Doesn't take deliveries on the days picked"
+      : !R.some(r => (!s.day || s.day === r.day) && receivesOn(s, r.day) && okTruck(r, s)) ? "Wholesale/bulk stop, and only White Widow (retail only) runs on its days"
       : !R.some(r => fits(r, s)) ? "Every truck has a driver this store asked not to get"
       : (s.winFrom || s.winTo) ? "Can't make its delivery window, or the trucks would be back too late" : "Trucks are full (would be back too late)";
     unplaced.push({ s, why });
