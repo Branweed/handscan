@@ -115,6 +115,9 @@ export function originInfo(license, city) {
   const short = (words.length > 1 ? words.map(w => w[0]).join("") : name.slice(0, 2)).toUpperCase();
   return { license: k, name, short: name ? short : "" };
 }
+// What each facility ships (Route Board colors match the transport sheet: blue = Fall River MIP, green = Lakeville flower).
+export const KINDS = { FR: { label: "MIP", cls: "mip" }, LV: { label: "Flower", cls: "flower" } };
+export const kindOf = origin => KINDS[String(origin || "FR").toUpperCase()] || KINDS.FR;
 export const originRank = lic => { const i = Object.keys(ORIGINS).indexOf(String(lic || "").toUpperCase()); return i < 0 ? 99 : i; };
 // The manifest/WTI sets that make up a stop (older runs have just manifestNo/invoiceNo on the stop).
 export const stopSets = s => (s.sets && s.sets.length ? s.sets : s.manifestNo ? [{ manifestNo: s.manifestNo, invoiceNo: s.invoiceNo || "" }] : []);
@@ -325,7 +328,7 @@ export function sheetGrid(text, html) {
 // Lines: day headings ("MONDAY 12/07/26", maybe followed by a truck), truck headings ("W99: names", "Berry White: ...", or a bare code
 // like "YGP"), and invoices "<store> [bulk] <5-digit #> [pull <n>x [cases]] [status]". A cell with several lines (Docs) stands on its own;
 // one-line cells (Sheets) carry the day/truck down the column; a multi-line cell takes its day from a heading-only cell right above it.
-// "Reserved" lines are notes; bare "Fall River 17568" lines (reserved numbers) are skipped.
+// Everything under a "Reserved: DO NOT DRAFT" heading is skipped (rest of that cell, or down the column until the next day); bare "Fall River 17568" lines too.
 // The office plans only its three vans: W99, Berry White (BW), White Widow (WW). Lines for any other truck on the transport
 // sheet (MMM, YGP, …) are skipped, and other trucks never show on the Route Board. No truck yet (Unscheduled) is fine.
 export const OUR_VANS = ["W99", "BW", "WW"];
@@ -343,7 +346,7 @@ export function parseSheet(grid, year = new Date().getFullYear()) {
   for (const row of grid) { const hdr = []; row.forEach((cell, c) => {
     const lines = cell.lines || String(cell.text || "").split(/\n/).map(t => ({ text: t, bg: cell.bg, fg: cell.fg }));
     const multi = lines.length > 1;
-    const col = multi ? { day: above[c] || "", truck: "", crew: [] } : (cols[c] ||= { day: "", truck: "", crew: [] });
+    const col = multi ? { day: above[c] || "", truck: "", crew: [], skip: false } : (cols[c] ||= { day: "", truck: "", crew: [], skip: false });
     const only = lines.map(l => String(l.text || "").trim()).filter(Boolean);
     if (!multi && only.length === 1 && DOW.test(only[0]) && only[0].replace(DOW, "").trim().length < 3) {
       const m = only[0].match(DOW); hdr[c] = `${m[4] ? (m[4].length === 2 ? "20" + m[4] : m[4]) : year}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`; }
@@ -358,9 +361,10 @@ export function parseSheet(grid, year = new Date().getFullYear()) {
       const t = String(ln.text || "").replace(/\s+/g, " ").trim(); if (!t) continue;
       let m = t.match(DOW);
       if (m) { const y = m[4] ? (m[4].length === 2 ? "20" + m[4] : m[4]) : String(year), rest = t.replace(DOW, "").trim();
-        col.day = `${y}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`; col.truck = ""; col.crew = [];
+        col.day = `${y}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`; col.truck = ""; col.crew = []; col.skip = false;
         if (rest.length < 3 || truckLine(rest)) continue; }
-      if (/^reserved\b/i.test(t) || truckLine(t)) continue;       // "Reserved: DO NOT DRAFT" is a note; orders after it still count
+      if (/^reserved\b|\bdo not draft\b/i.test(t)) { col.skip = true; continue; }   // Brandon: skip everything under "Reserved: DO NOT DRAFT" for now
+      if (col.skip || truckLine(t)) continue;
       m = t.match(INV);
       if (!m) continue;                                           // notes, placeholders without an invoice #
       if (/^(fall river|lakeville)$/.test(normName(m[1]))) continue;   // reserved numbers ("Fall River 17568"): our own site, not a store

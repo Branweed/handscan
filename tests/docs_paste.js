@@ -24,7 +24,7 @@ await pg.goto('http://hs.test/blank.html');
 const res=await pg.evaluate(async([a,c,r])=>{const m=await import('/shared.js');const f=h=>m.parseSheet(m.sheetGrid('x',h),2026).map(x=>[x.name,x.invoiceNo,x.day,x.truck,x.origin,x.pulls,x.cases,x.status].join('|'));return {table:f(a),block:f(c),rows:f(r)};},[table,block,rows]);
 console.log(JSON.stringify(res,null,1));
 const want=['Lazy River Dracut|18417|2026-11-30|W99|FR','Seekonk|18380|2026-11-30|W99|LV','Altai Alternative|18434|2026-11-30|W99|FR','Rise Dracut|18486|2026-12-04|BW|LV','Local / Calyx|18513|||FR','Bud\'s Goods Worcester|18503|||LV','Smyth / Pure Lowell|18484|||FR'];
-const want2=['Lazy River Dracut|18417|2026-11-30|W99|FR','Seekonk|18379|2026-11-30|W99|LV','Diem Worcester|18431|2026-12-01|BW|FR','Seekonk|18461|2026-12-04|WW|LV','Liberty Market|18372|||FR','Hidden Wonders|18515|||LV|1|31'];
-const miss2=want2.filter(w=>!res.rows.some(x=>x.startsWith(w)));if(miss2.length||res.rows.length!==6){console.log('FAIL rows '+JSON.stringify(miss2)+' count '+res.rows.length);process.exitCode=1;}
+const want2=['Lazy River Dracut|18417|2026-11-30|W99|FR','Seekonk|18379|2026-11-30|W99|LV','Diem Worcester|18431|2026-12-01|BW|FR','Seekonk|18461|2026-12-04|WW|LV',];
+const miss2=want2.filter(w=>!res.rows.some(x=>x.startsWith(w)));if(miss2.length||res.rows.length!==4){console.log('FAIL rows '+JSON.stringify(miss2)+' count '+res.rows.length);process.exitCode=1;}
 const all=[...res.table,...res.block];const miss=want.filter(w=>!all.some(x=>x.startsWith(w)));
 console.log(miss.length||all.length!==7?'FAIL '+JSON.stringify(miss)+' count '+all.length:'PASS');await b.close();})();

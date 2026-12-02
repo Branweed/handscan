@@ -30,6 +30,13 @@ body.board main{max-width:1600px}
 .rcard b{font-size:14.5px;line-height:1.25}
 .rcard .meta{font-size:12.5px}
 .orders{display:flex;flex-direction:column;gap:2px;margin:3px 0 1px;border-left:3px solid var(--line);padding-left:7px}
+.kind{display:inline-block;font-size:11.5px;font-weight:800;border-radius:6px;padding:1px 7px;margin-right:5px;color:#fff;vertical-align:1px}
+.kind.mip{background:#1f5fbf}.kind.flower{background:#2e7d32}
+.rcard.mip,.stoprow.mip,.draft.mip{border-left:6px solid #1f5fbf;background:rgba(31,95,191,.13)}.rcard.flower,.stoprow.flower,.draft.flower{border-left:6px solid #2e7d32;background:rgba(46,125,50,.13)}
+.rcard.both,.stoprow.both{background:linear-gradient(#1f5fbf 50%,#2e7d32 50%) left/6px 100% no-repeat,rgba(120,120,120,.08)}.rcard.both{padding-left:17px}
+.stoprow.mip,.stoprow.flower{padding-left:8px;border-radius:6px}.stoprow.both{padding-left:14px;border-radius:6px}
+.oline.mip{background:rgba(31,95,191,.13)}.oline.flower{background:rgba(46,125,50,.13)}
+@media print{.kind{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
 .oline{font-size:12.5px;cursor:pointer;border-radius:4px}.oline:hover{background:rgba(0,0,0,.05)}.oline b{font-size:12.5px;margin-right:4px}
 .chips{display:flex;gap:4px;flex-wrap:wrap;margin-top:3px}
 .chip.note{background:var(--warn-bg);color:var(--warn)}
@@ -91,7 +98,7 @@ pre.raw{white-space:pre-wrap;font-size:12px;max-height:240px;overflow:auto;backg
 <main id="app"><div class="empty">Loading…</div></main>
 <dialog id="dlg"></dialog>
 <script type="module">
-import { h, swap, uid, friendlyError, ORIGINS, buyerKey, fmtDate, DAY_SHORT, fmtWindow, recvDaysText, receivesOn, personKey, sheetGrid, parseSheet, normName, suggestBuyers, plannedTruck, vanRunsOn, isRetail, loadRoadTimes, roadMissing, roadMin, roadRoute, fmtStep, fmtDist, gpxOf, kmlOf, fmtClock, routeTimes, planRoutes, planCfg, PLAN_DEFAULTS, hhmm, clockOf } from "./shared.js";
+import { kindOf, h, swap, uid, friendlyError, ORIGINS, buyerKey, fmtDate, DAY_SHORT, fmtWindow, recvDaysText, receivesOn, personKey, sheetGrid, parseSheet, normName, suggestBuyers, plannedTruck, vanRunsOn, isRetail, loadRoadTimes, roadMissing, roadMin, roadRoute, fmtStep, fmtDist, gpxOf, kmlOf, fmtClock, routeTimes, planRoutes, planCfg, PLAN_DEFAULTS, hhmm, clockOf } from "./shared.js";
 import { createStore } from "./store.js";
 import * as P from "./manifest-parser.js";
 
@@ -172,10 +179,13 @@ const byOrder = (a, b) => (a.order ?? 1e9) - (b.order ?? 1e9) || byCreated(a, b)
 const visitKey = s => (s.buyerKey || String(s.name || "").toLowerCase()) + "|" + (s.day || "") + "|" + (s.truck || "");
 function visits(list) { const m = new Map(); for (const s of list) { const k = visitKey(s); m.has(k) ? m.get(k).push(s) : m.set(k, [s]); } return [...m.values()]; }
 const casesOf = g => g.reduce((n, s) => n + (+s.cases || 0), 0);
+// MIP (Fall River) vs Flower (Lakeville): a colored badge, and a card class (mip / flower / both).
+const kindBadge = o => { const k = kindOf(o); return h("span", { class: "kind " + k.cls, title: (k.cls === "mip" ? "Fall River" : "Lakeville") + " invoice" }, k.label); };
+const kindCls = g => { const c = new Set(g.map(x => kindOf(x.origin).cls)); return c.size > 1 ? "both" : [...c][0]; };
 const flat = V => V.flat();
 function orderLines(g) {
-  return h("div", { class: "orders" }, g.map(x => h("div", { class: "oline", title: "Click to edit this invoice", onclick: e => { e.stopPropagation(); editStop(x.id); } },
-    h("b", null, x.origin || "FR"), [x.invoiceNo ? "Invoice " + x.invoiceNo : "", x.cases ? x.cases + " cases" : "", x.status || ""].filter(Boolean).join(" · ") || "No invoice #",
+  return h("div", { class: "orders" }, g.map(x => h("div", { class: "oline " + kindOf(x.origin).cls, title: "Click to edit this invoice", onclick: e => { e.stopPropagation(); editStop(x.id); } },
+    kindBadge(x.origin), [x.invoiceNo ? "Invoice " + x.invoiceNo : "", x.cases ? x.cases + " cases" : "", x.status || ""].filter(Boolean).join(" · ") || "No invoice #",
     x.sentRunId ? " · ✓ Sent" : "")));
 }
 const dayStops = d => R.stops.filter(s => s.day === d);
@@ -263,14 +273,14 @@ function column(day, label, list, today) {
 function card(g) {
   if (!Array.isArray(g)) g = [g];
   const s = g[0], multi = g.length > 1, unsent = g.filter(x => !x.sentRunId), total = casesOf(g);
-  const note = noteOf(s), el = h("div", { class: "rcard", draggable: "true", tabindex: "0", role: "button", title: "Drag to a day, or click to edit",
+  const note = noteOf(s), el = h("div", { class: "rcard " + kindCls(g), draggable: "true", tabindex: "0", role: "button", title: "Drag to a day, or click to edit",
       ondragstart: e => { e.dataTransfer.setData("text/plain", g.map(x => x.id).join(",")); e.dataTransfer.effectAllowed = "move"; el.classList.add("dragging"); },
       ondragend: () => el.classList.remove("dragging"),
       onclick: () => editStop(s.id),
       onkeydown: e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); editStop(s.id); } } },
-    h("div", { class: "rtop" }, h("b", null, nameOf(s)), unsent.length ? xBtn(unsent) : null),
+    h("div", { class: "rtop" }, h("b", null, multi ? null : kindBadge(s.origin), nameOf(s)), unsent.length ? xBtn(unsent) : null),
     multi ? h("span", { class: "meta" }, [cityOf(addrOf(s)), `${g.length} orders, one stop`, total ? total + " cases total" : ""].filter(Boolean).join(" · ")) :
-      h("span", { class: "meta" }, [cityOf(addrOf(s)), s.invoiceNo ? "Invoice " + s.invoiceNo : "", s.cases ? s.cases + " cases" : "", s.origin || "", s.status || ""].filter(Boolean).join(" · ")),
+      h("span", { class: "meta" }, [cityOf(addrOf(s)), s.invoiceNo ? "Invoice " + s.invoiceNo : "", s.cases ? s.cases + " cases" : "", s.status || ""].filter(Boolean).join(" · ")),
     multi ? orderLines(g) : null,
     h("span", { class: "chips" }, multi ? null : sentChip(s), s.truck ? chip(s.truck) : null, note ? h("span", { class: "chip note", title: note }, clip(note, 28)) : null, prefChips(s, false), placeChip(s)));
   return el;
@@ -400,10 +410,10 @@ function assignTruck(list) {
 }
 function stopRow(g, i, list, T) {
   const s = g[0], note = noteOf(s), k = T ? T.ids.indexOf(s.id) : -1;
-  return h("div", { class: "stoprow" },
+  return h("div", { class: "stoprow " + kindCls(g) },
     h("span", { class: "n" }, String(i + 1)),
     h("div", { class: "txt", onclick: () => editStop(s.id), title: "Click to edit" },
-      h("b", null, nameOf(s)), h("div", { class: "meta" }, addrOf(s) || "No address yet"),
+      h("b", null, g.length > 1 ? null : kindBadge(s.origin), nameOf(s)), h("div", { class: "meta" }, addrOf(s) || "No address yet"),
       g.length > 1 ? orderLines(g) : null,
       h("div", { class: "chips" }, k >= 0 ? chip("~" + fmtClock(clockOf(T.eta[k])) + (T.late[k] ? " · after its window" : ""), T.late[k] ? "bad" : "") : null,
         g.length > 1 ? (casesOf(g) ? chip(casesOf(g) + " cases total") : null) : sentChip(s), g.length > 1 || !s.invoiceNo ? null : chip("Invoice " + s.invoiceNo), note ? h("span", { class: "chip note" }, note) : null, prefChips(s, true), placeChip(s))),
@@ -475,7 +485,7 @@ function prefLine(b) {
   return p.length ? ". " + p.join("; ") : "";
 }
 async function copyList(V) {
-  const T = dayTimes(V), inv = g => g.length > 1 ? ` (${g.map(x => `${x.origin || "FR"} invoice ${x.invoiceNo || "?"}${x.cases ? ", " + x.cases + " cases" : ""}`).join("; ")})` : g[0].invoiceNo ? ` (invoice ${g[0].invoiceNo})` : "";
+  const T = dayTimes(V), inv = g => g.length > 1 ? ` (${g.map(x => `${kindOf(x.origin).label} invoice ${x.invoiceNo || "?"}${x.cases ? ", " + x.cases + " cases" : ""}`).join("; ")})` : g[0].invoiceNo ? ` (${kindOf(g[0].origin).label} invoice ${g[0].invoiceNo})` : "";
   const lines = [`${dayLong(R.day)}${R.truck ? " · " + R.truck : ""}`, R.start ? `Start: ${R.start.name}, ${R.start.address}` : "",
     ...V.map((g, i, _, s = g[0], k = T ? T.ids.indexOf(s.id) : -1) => `${i + 1}. ${k >= 0 ? "~" + fmtClock(clockOf(T.eta[k])) + " " : ""}${nameOf(s)}, ${addrOf(s) || "no address"}${inv(g)}${noteOf(s) ? `. ${noteOf(s)}` : ""}${prefLine(buyerOf(s))}`)];
   try { await navigator.clipboard.writeText(lines.filter(Boolean).join("\n")); flash("Stop list copied."); }
@@ -502,7 +512,7 @@ function wantSheetRoute(D) {
 function sheetView() {
   const D = sheetData(), { V, T } = D, title = `${dayLong(R.day)}${R.truck ? " · " + R.truck : ""}`, crew = R.truck ? crewOf(R.day, R.truck) : [];
   wantSheetRoute(D);
-  const rt = R.sheetRoute, invs = g => g.map(x => [x.origin || "FR", x.invoiceNo ? "#" + x.invoiceNo : "", x.cases ? x.cases + " cases" : ""].filter(Boolean).join(" ")).join("; ");
+  const rt = R.sheetRoute, invs = g => g.map(x => [kindOf(x.origin).label, x.invoiceNo ? "#" + x.invoiceNo : "", x.cases ? x.cases + " cases" : ""].filter(Boolean).join(" ")).join("; ");
   const rows = V.map((g, i) => {
     const s = g[0], b = buyerOf(s), k = T ? T.ids.indexOf(s.id) : -1, wait = k >= 0 && T.wait[k] > 0.5 ? ` (wait ${Math.round(T.wait[k])} min)` : "";
     const when = [recvDaysText(b), fmtWindow(b)].filter(Boolean).join(" ");
@@ -975,7 +985,7 @@ function openPlan(onlyDay) {
       result.routes.filter(r => r.stops.length).map(r => h("div", { class: "card" },
         h("b", null, `${dayLabel(r.day)} · ${r.truck}`), h("div", { class: "meta" + (r.times.over ? " bad" : "") }, timesLine(r.times)),
         r.stops.map((p, i) => { const s = byId(p.id), b = buyerOf(s), w = fmtWindow(b);
-          return h("div", { class: "meta" }, `${i + 1}. ~${tclock(r.times.eta[i])} `, h("b", null, nameOf(s)), ` · ${cityOf(addrOf(s)) || ""}` + (p.parts ? " · " + p.parts.map(x => x.origin + (x.cases ? " " + x.cases : "")).join(" + ") + " cases" : `${s.cases ? " · " + s.cases + " cases" : ""} · ${s.origin || "FR"}`),
+          return h("div", { class: "meta" }, `${i + 1}. ~${tclock(r.times.eta[i])} `, h("b", null, nameOf(s)), ` · ${cityOf(addrOf(s)) || ""}` + (p.parts ? " · " + p.parts.map(x => kindOf(x.origin).label + (x.cases ? " " + x.cases : "")).join(" + ") + " cases" : `${s.cases ? " · " + s.cases + " cases" : ""} · ${kindOf(s.origin).label}`),
             w ? ` · 🕘 ${w}` : "", r.times.wait[i] > 4 ? ` · waits ${Math.round(r.times.wait[i])} min` : "", s.day !== r.day || s.truck !== r.truck ? " · moved" : ""); }))),
       result.unplaced.length ? h("div", { class: "card" }, h("b", null, `Didn't fit (${result.unplaced.length}): stays where it is`),
         result.unplaced.map(u => h("div", { class: "meta" }, h("b", null, nameOf(byId(u.s.id))), " — " + u.why))) : null,
@@ -1032,15 +1042,15 @@ function openSheet() {
   }
   function row(d) {
     const bind = (k, attrs = {}) => h("input", { value: d[k] ?? "", oninput: e => { d[k] = e.target.value; }, ...attrs });
-    const org = h("select", { onchange: e => { d.origin = e.target.value; } }, ["FR", "LV"].map(v => h("option", { value: v, selected: d.origin === v }, v === "FR" ? "Fall River" : "Lakeville")));
-    return h("div", { class: "draft" + (d.use ? "" : " off") },
+    const org = h("select", { onchange: e => { d.origin = e.target.value; redraw(); } }, ["FR", "LV"].map(v => h("option", { value: v, selected: d.origin === v }, v === "FR" ? "MIP (Fall River)" : "Flower (Lakeville)")));
+    return h("div", { class: "draft " + kindOf(d.origin).cls + (d.use ? "" : " off") },
       h("div", { class: "rb" },
-        h("label", { class: "chk" }, h("input", { type: "checkbox", checked: d.use, onchange: e => { d.use = e.target.checked; redraw(); } }), h("b", null, d.name + " · " + d.invoiceNo)),
+        h("label", { class: "chk" }, h("input", { type: "checkbox", checked: d.use, onchange: e => { d.use = e.target.checked; redraw(); } }), kindBadge(d.origin), h("b", null, d.name + " · " + d.invoiceNo)),
         h("span", { class: "chips" }, d.oldId ? chip("On the board: will update") : null, d.known ? chip("Known store") : d.pick && d.pick === d.auto ? chip("Matched automatically: check") : d.pick && d.pick !== "new" ? chip("Matched") : d.pick === "new" ? chip("New store: add address later", "bad") : null,
           d.bulk ? chip("bulk") : null, d.status ? chip(d.status) : null)),
       askRow(d),
       h("div", { class: "dgrid" }, lab("Store", bind("name")), lab("Day", bind("day", { type: "date" })), lab("Truck", bind("truck", { list: "trucklist", style: "text-transform:uppercase" })),
-        lab("Cases", bind("cases", { type: "number", min: "0" })), lab("Loads at", org)));
+        lab("Cases", bind("cases", { type: "number", min: "0" })), lab("MIP / Flower", org)));
   }
   // Store not found by name: ask which store it is instead of making a new one.
   function askRow(d) {

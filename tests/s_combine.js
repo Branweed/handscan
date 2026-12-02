@@ -9,9 +9,9 @@ const name=await r.evaluate(k=>{const d=JSON.parse(localStorage.getItem(k));cons
 await r.reload();await r.waitForTimeout(1500);
 const cards=r.locator('.rcard',{hasText:name});console.log('CARDS',await cards.count());if(await cards.count()!==1)console.log('FAIL not combined');
 const txt=(await cards.first().innerText()).replace(/\n/g,' | ');console.log('CARD:',txt);
-if(!/FR.*18515.*40 cases/.test(txt)||!/LV.*18516.*12 cases/.test(txt)||!/52 cases total/.test(txt))console.log('FAIL card lines');
+if(!/MIP.*18515.*40 cases/.test(txt)||!/Flower.*18516.*12 cases/.test(txt)||!/52 cases total/.test(txt))console.log('FAIL card lines');
 // click LV line opens that invoice
-await cards.first().locator('.oline',{hasText:'LV'}).click();await r.waitForTimeout(300);
+await cards.first().locator('.oline',{hasText:'Flower'}).click();await r.waitForTimeout(300);
 const inv=await r.locator('dialog[open] input').evaluateAll(es=>es.map(e=>e.value));if(!inv.includes('18516'))console.log('FAIL line edit opens wrong invoice');
 await r.keyboard.press('Escape');await r.waitForTimeout(200);if(await r.locator('dialog[open]').count())await r.click('dialog[open] button:has-text("Cancel")');
 // day view: one stop row with both lines
@@ -34,7 +34,7 @@ await r.click('button:has-text("Plan routes")');await r.waitForTimeout(300);
 const boxes=r.locator('dialog .pgrid input');for(let i=0;i<await boxes.count();i++){if(!(await boxes.nth(i).isChecked()))await boxes.nth(i).check();}
 await r.click('dialog button:has-text("Make plan")');await r.waitForTimeout(2500);
 const ptxt=await r.locator('dialog').innerText();const m=ptxt.split('\n').filter(l=>l.includes(name));console.log('PLAN:',m.join(' || '));
-if(m.length&&!/FR 40 \+ LV 12 cases/.test(m.join(' ')))console.log('FAIL plan not combined');
+if(m.length&&!/MIP 40 \+ Flower 12 cases/.test(m.join(' ')))console.log('FAIL plan not combined');
 if(/Use this plan/.test(ptxt)){await r.click('dialog button:has-text("Use this plan")');await r.waitForTimeout(800);
  const ds=await r.evaluate(k=>Object.values(JSON.parse(localStorage.getItem(k)).routes.stops).filter(s=>["18515","18516"].includes(s.invoiceNo)).map(s=>[s.day,s.truck,s.order].join('/')),KEY);console.log('PLANNED',ds);
  if(m.length&&ds[0]!==ds[1])console.log('FAIL plan split them');}
