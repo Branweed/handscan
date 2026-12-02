@@ -182,7 +182,9 @@ const dayStops = d => R.stops.filter(s => s.day === d);
 const truckStops = (d, t) => dayStops(d).filter(s => (s.truck || "") === t).sort(byOrder);
 const nextOrder = (day, truck) => (day ? truckStops(day, truck).reduce((m, x) => Math.max(m, x.order ?? 0), -1) + 1 : 0);
 const chip = (t, cls = "") => h("span", { class: "chip " + cls, title: t }, t);
-const sentChip = s => s.sentRunId ? chip(`✓ Sent${s.sentTruck ? " on " + s.sentTruck : ""}`, "ok") : null;
+const sentChip = s => s.sentRunId ? chip(`✓ Sent${s.sentTruck ? " on " + s.sentTruck : ""}`, "ok") : s.placed ? chip("📌 Placed") : null;
+// A truck-day is locked for Plan routes when it already has orders placed on the transport sheet (pasted with a day) or sent runs.
+const lockedRun = (d, t) => truckStops(d, t).some(s => s.placed || s.sentRunId);
 function placeChip(s) {
   const b = buyerOf(s);
   if (!addrOf(s)) return chip("Needs an address", "bad");
@@ -912,7 +914,7 @@ function openPlan(onlyDay) {
   if (!hasLL(R.start)) { editStart(); return; }
   const today = iso(new Date()), days = onlyDay ? [onlyDay] : [0, 1, 2, 3, 4].map(i => iso(addDays(R.week, i)));
   const trucks = truckCodes(), cfg = planCfg(R.start.plan), on = {};
-  for (const d of days) { const used = [...new Set(dayStops(d).map(s => s.truck).filter(Boolean))]; const runs = trucks.filter(t => vanRunsOn(t, d)); on[d] = new Set(onlyDay ? (used.length ? used : runs) : d > today ? runs : []); }
+  for (const d of days) { const used = [...new Set(dayStops(d).map(s => s.truck).filter(Boolean))]; const runs = trucks.filter(t => vanRunsOn(t, d)); on[d] = new Set((onlyDay ? (used.length ? used : runs) : d > today ? runs : []).filter(t => !lockedRun(d, t))); }
   let replan = !!onlyDay, result = null;
   const msg = h("div", { class: "err" }), out = h("div"), body = h("div");
   const num = (k, w = "70px") => h("input", { type: "number", step: "any", value: cfg[k], style: `max-width:${w}`, oninput: e => { cfg[k] = e.target.value === "" ? PLAN_DEFAULTS[k] : +e.target.value; } });
@@ -925,7 +927,8 @@ function openPlan(onlyDay) {
         `Puts the ${unsched} Unscheduled card${unsched === 1 ? "" : "s"} on the ticked days and trucks: nearby stores ride together, and each store's receiving days, hours and no-send drivers are kept. Cards already on a day stay put unless you tick re-plan.`),
       h("table", { class: "pgrid" }, h("tr", null, h("th"), trucks.map(t => h("th", null, t))),
         days.map(d => h("tr", null, h("td", null, dayLabel(d) + (dayStops(d).length ? ` (${dayStops(d).length})` : "")),
-          trucks.map(t => h("td", null, h("input", { type: "checkbox", checked: on[d].has(t), "aria-label": dayLabel(d) + " " + t, onchange: e => { e.target.checked ? on[d].add(t) : on[d].delete(t); } })))))),
+          trucks.map(t => h("td", null, lockedRun(d, t) ? h("span", { title: "Already placed on the transport sheet (or sent): Plan routes leaves it alone" }, "🔒") : h("input", { type: "checkbox", checked: on[d].has(t), "aria-label": dayLabel(d) + " " + t, onchange: e => { e.target.checked ? on[d].add(t) : on[d].delete(t); } })))))),
+      h("p", { class: "meta" }, "🔒 = already placed on the transport sheet: nothing is added to it or moved."),
       trucks.includes("WW") ? h("p", { class: "meta" }, "White Widow is ticked Mondays (instead of W99) and Fridays (instead of Berry White) and only gets retail drops. Tick other boxes to change a day.") : null,
       trucks.length ? null : h("p", { class: "err" }, "No trucks yet. Add them on the Office page (Trucks & phones)."),
       h("label", { class: "chk" }, h("input", { type: "checkbox", checked: replan, onchange: e => { replan = e.target.checked; } }),
@@ -947,8 +950,8 @@ function openPlan(onlyDay) {
       msg.textContent = "";
     }
     R.store.saveBuyer("_start", { plan: { ...cfg } }).catch(() => {});
-    const routes = [], pool = [], sent = s => !!s.sentRunId;
-    for (const d of days) for (const t of on[d]) {
+    const routes = [], pool = [], sent = s => !!s.sentRunId || !!s.placed;
+    for (const d of days) for (const t of on[d]) { if (lockedRun(d, t)) continue;
       const keep = replan ? [] : truckStops(d, t).filter(s => !sent(s) && hasLL(buyerOf(s)));
       routes.push({ day: d, truck: t, crew: crewOf(d, t), stops: visits(keep).map(visitStop) });
     }
@@ -1074,7 +1077,7 @@ function openSheet() {
     try {
       for (const d of use) {
         const day = d.day || "", truck = String(d.truck || "").trim().toUpperCase(), cases = d.cases === "" ? null : +d.cases;
-        const extra = { cases, status: d.status || "", origin: d.origin || "FR", bulk: !!d.bulk, crew: d.crew || [] };
+        const extra = { cases, status: d.status || "", origin: d.origin || "FR", bulk: !!d.bulk, crew: d.crew || [], placed: !!day };   // a day on the sheet = already placed
         const old = d.oldId && R.stops.find(s => s.id === d.oldId);
         if (old) {
           const patch = { ...extra, day, truck, sheetName: String(d.name).trim() };

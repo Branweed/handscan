@@ -1,4 +1,4 @@
-// Plan routes (v38): paste an undated Docs block -> Unscheduled; give stores map spots + prefs; Plan routes -> Use this plan; day view times.
+// Plan routes (v38; v52: W99 has placed sheet orders every weekday, so it's locked 🔒 and gets nothing): paste an undated Docs block -> Unscheduled; give stores map spots + prefs; Plan routes -> Use this plan; day view times.
 // Serves the repo from disk in demo mode through Playwright routing (no web server). Run: node p_plan.js
 const {chromium}=require('playwright');const fs=require('fs'),path=require('path');const C=require('./common');
 const ROOT=path.join(__dirname,'..'),BASE='http://hs.test/',KEY='manifest-check-demo:v4';
@@ -20,6 +20,8 @@ console.log('ASK:',(await r.locator('dialog .ask').allInnerTexts()).join(' / '))
 while(await r.locator('dialog .ask.bad button:has-text("new store")').count())await r.locator('dialog .ask.bad button:has-text("new store")').first().click();
 await r.click('dialog button.primary');await r.waitForTimeout(800);
 await r.evaluate(([k,S])=>{const st=JSON.parse(localStorage.getItem(k));for(const b of Object.values(st.routes.buyers)){const x=S[b.name];if(x)Object.assign(b,{lat:x[0],lng:x[1],address:b.name+', MA',...x[2]});}
+  const t=new Date();t.setDate(t.getDate()-((t.getDay()+6)%7));for(let i=0;i<5;i++){const d=new Date(t);d.setDate(t.getDate()+i);const iso=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+    st.routes.stops['placed'+i]={id:'placed'+i,buyerKey:'x',name:'Placed Store',invoiceNo:'1900'+i,day:iso,truck:'W99',order:0,placed:true};}
   st.trucks={...(st.trucks||{}),W99:{code:'W99',plates:[],crew:[{name:'Demo Driver'}]},BW:{code:'BW',plates:[],crew:[{name:'Other Person'}]}};localStorage.setItem(k,JSON.stringify(st));},[KEY,SPOTS]);
 await r.reload();await r.waitForTimeout(1500);
 console.log('UNSCHEDULED:',(await r.locator('.col').first().innerText()).replace(/\n/g,' | ').slice(0,300));
@@ -33,5 +35,7 @@ const stops=await r.evaluate(k=>Object.values(JSON.parse(localStorage.getItem(k)
 console.log('SAVED:',JSON.stringify(stops));
 const day=stops.map(s=>s.split(',')[1]).find(Boolean);
 if(day){const btn=r.locator('.col',{hasText:'Bud'}).locator('button:has-text("Map and stop order")');if(await btn.count()){await btn.click();await r.waitForTimeout(800);console.log('DAY VIEW:',(await r.locator('.day .card').innerText()).replace(/\n/g,' | ').slice(0,500));}}
-const ok=stops.length===4&&stops.filter(s=>s.split(',')[1]).length>=3;console.log(ok?'PASS':'FAIL');
+const placed=await r.evaluate(k=>Object.values(JSON.parse(localStorage.getItem(k)).routes.stops).filter(s=>s.placed).map(s=>s.truck+s.order).join(','),KEY);
+console.log('PLACED after plan:',placed);
+const ok=stops.length===4&&stops.filter(s=>s.split(',')[1]).length>=3&&!stops.some(s=>s.split(',')[2]==='W99')&&placed==='W990,W990,W990,W990,W990';console.log(ok?'PASS':'FAIL');
 console.log(log.length?log.join('\n'):'NO CONSOLE ERRORS');await b.close();})();
