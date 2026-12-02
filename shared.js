@@ -373,19 +373,19 @@ export const normName = s => String(s || "").toLowerCase().replace(/&/g, " and "
 // Scores each buyer on shared words in its name, Apex name and town (word starts count too: "Bud's" ~ "buds goods").
 const STOPW = new Set(["the", "and", "of", "co", "llc", "inc", "dba", "cannabis", "company", "dispensary", "ma", "corp"]);
 const words = s => normName(s).replace(/(\w)s\b/g, "$1").split(" ").filter(w => w && !STOPW.has(w));
-export function suggestBuyers(name, buyers, max = 5) {
+// Name/Apex-name words count fully, town-only words half (so "Seekonk" prefers the store named Seekonk over any store in Seekonk).
+// used: buyer keys that already have cards (stores we deliver to) get a small boost.
+export function suggestBuyers(name, buyers, max = 5, used = null) {
   const q = words(name); if (!q.length) return [];
   const out = [];
+  const near = (x, w) => w.has(x) ? 1 : [...w].some(y => (y.length > 2 && x.startsWith(y)) || (x.length > 2 && y.startsWith(x))) ? 0.6 : 0;
   for (const [k, b] of Object.entries(buyers || {})) {
     if (k.startsWith("_") || !b || !b.name) continue;
-    const w = new Set([...words(b.name), ...words(b.apexName), ...words((String(b.address || "").split(",").slice(-2, -1)[0]) || "")]);
+    const nw = new Set([...words(b.name), ...words(b.apexName)]), tw = new Set(words((String(b.address || "").split(",").slice(-2, -1)[0]) || ""));
     let hit = 0;
-    for (const x of q) {
-      if (w.has(x)) { hit += 1; continue; }
-      if ([...w].some(y => (y.length > 2 && x.startsWith(y)) || (x.length > 2 && y.startsWith(x)))) hit += 0.6;
-    }
+    for (const x of q) hit += Math.max(near(x, nw), near(x, tw) * 0.5);
     if (!hit) continue;
-    const score = hit / q.length + hit / Math.max(words(b.name).length, 1) * 0.3;
+    const score = hit / q.length + hit / Math.max(words(b.name).length, 1) * 0.3 + (used && used.has(k) ? 0.15 : 0);
     out.push({ key: k, b, score });
   }
   return out.sort((x, y) => y.score - x.score).filter(x => x.score >= 0.5).slice(0, max);

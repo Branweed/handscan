@@ -923,6 +923,8 @@ function openSheet() {
     return card ? [card.buyerKey, R.buyers[card.buyerKey]] : null; };
   // A clear best guess (every word found, well ahead of the next) is picked for Brandon; he can still change it.
   const autoPick = sg => sg[0] && sg[0].score >= 1 && (!sg[1] || sg[0].score - sg[1].score >= 0.25) ? sg[0].key : "";
+  // One answer covers every line with the same store name in this paste (unanswered or auto-picked ones).
+  const setPick = (d, val) => { const q = normName(d.name); for (const x of drafts) if (x === d || (normName(x.name) === q && !x.known && !x.oldId && (!x.pick || x.pick === x.auto))) { x.pick = val; x.auto = ""; } redraw(); };
   function read(text, html) {
     const rows = parseSheet(sheetGrid(text, html), R.week.getFullYear());
     const seen = new Set(drafts.map(d => invKey(d.invoiceNo)));
@@ -930,7 +932,7 @@ function openSheet() {
       if (seen.has(invKey(x.invoiceNo))) continue; seen.add(invKey(x.invoiceNo));
       const old = R.stops.find(s => s.invoiceNo && invKey(s.invoiceNo) === invKey(x.invoiceNo)), b = buyerByName(x.name);
       drafts.push({ ...x, use: true, origin: x.origin || (old && old.origin) || "FR", colored: !!x.origin, oldId: old ? old.id : "", known: !!b, cases: x.cases ?? "",
-        sugg: b || old ? [] : suggestBuyers(x.name, R.buyers), pick: "" });   // pick: buyer key, "new", or "" (not answered yet)
+        sugg: b || old ? [] : suggestBuyers(x.name, R.buyers, 5, new Set(R.stops.map(s => s.buyerKey))), pick: "" });   // pick: buyer key, "new", or "" (not answered yet)
       const dr = drafts[drafts.length - 1]; dr.pick = dr.auto = autoPick(dr.sugg);
     }
     const colored = rows.some(x => x.origin);
@@ -954,10 +956,10 @@ function openSheet() {
   // Store not found by name: ask which store it is instead of making a new one.
   function askRow(d) {
     if (d.known || d.oldId) return null;
-    const pickBtn = (val, label, cls) => h("button", { type: "button", class: "small" + (d.pick === val ? " picked" : ""), onclick: () => { d.pick = val; redraw(); } }, label);
+    const pickBtn = (val, label, cls) => h("button", { type: "button", class: "small" + (d.pick === val ? " picked" : ""), onclick: () => setPick(d, val) }, label);
     const nm = b => b.name + (cityOf(b.address) ? " (" + cityOf(b.address) + ")" : "");
     const top = d.sugg[0], rest = d.sugg.slice(1);
-    const other = h("select", { onchange: e => { if (e.target.value) { d.pick = e.target.value; redraw(); } } },
+    const other = h("select", { onchange: e => { if (e.target.value) setPick(d, e.target.value); } },
       h("option", { value: "" }, rest.length ? "Or another store…" : "Pick another store…"),
       (rest.length ? rest : Object.entries(R.buyers).filter(([k, b]) => !k.startsWith("_") && b && b.name).sort((a, b) => a[1].name.localeCompare(b[1].name)).map(([key, b]) => ({ key, b })))
         .map(x => h("option", { value: x.key, selected: d.pick === x.key }, nm(x.b))));
