@@ -233,7 +233,8 @@ export function fmtClock(t) {
 }
 export function fmtWindow(b) {
   const f = fmtClock(b && b.winFrom), t = fmtClock(b && b.winTo);
-  return f && t ? `${f}–${t}` : f ? `after ${f}` : t ? `before ${t}` : "";
+  const bf = fmtClock(b && b.brkFrom), bt = fmtClock(b && b.brkTo), brk = bf && bt ? ` (not ${bf}–${bt})` : "";
+  return (f && t ? `${f}–${t}` : f ? `after ${f}` : t ? `before ${t}` : "") + brk;
 }
 // Deliveries only run Mon–Fri, so Sat/Sun are never shown; all five weekdays = any day.
 export const recvDaysText = b => {
@@ -243,9 +244,10 @@ export const recvDaysText = b => {
 // Does the store take deliveries on this date ("YYYY-MM-DD")? true when no days are set.
 export function receivesOn(b, isoDay) {
   const d = ((b && b.recvDays) || []).filter(x => x >= 1 && x <= 5);   // no weekend deliveries
-  if (!d.length || !isoDay) return true;
+  if (!isoDay) return true;
   const [y, m, dd] = isoDay.split("-").map(Number);
-  return d.includes(new Date(y, m - 1, dd).getDay());
+  if (b && +b.noMonthEnd > 0 && dd > new Date(y, m, 0).getDate() - +b.noMonthEnd) return false;   // "no deliveries the last 2 days of the month"
+  return !d.length || d.includes(new Date(y, m - 1, dd).getDay());
 }
 // Drivers this store asked not to get, matched however the name is written.
 export const barredDrivers = (b, names) => {
@@ -523,7 +525,9 @@ export function routeTimes(stops, start, cfg) {
   for (const s of stops) {
     t += drive(pos, s);
     const from = hhmm(s.winFrom), to = hhmm(s.winTo);
-    wait.push(from != null && t < from ? from - t : 0); if (from != null && t < from) t = from;
+    const t1 = t; if (from != null && t < from) t = from;
+    const bf = hhmm(s.brkFrom), bt = hhmm(s.brkTo); if (bf != null && bt != null && t >= bf && t < bt) t = bt;   // store's break (lunch)
+    wait.push(t - t1);
     eta.push(t); late.push(to != null && t > to);
     t += Math.min(c.stopMax, Math.max(c.stopMin, c.stopBase + c.stopPerCase * parts(s).reduce((n, p) => n + cs(p), 0))); pos = s;
   }
@@ -531,25 +535,52 @@ export function routeTimes(stops, start, cfg) {
   return { eta, late, wait, leaveFR, lvAt, leaveLV: lv.length ? lvAt + c.lvLoad : null, back, over: back > backBy, ok: !late.some(Boolean) && back <= backBy, road };
 }
 // Puts stops on days and trucks. routes: [{ day, truck, crew: [names], stops: [fixed stops, in order] }].
-// pool: [{ id, lat, lng, cases, origin, winFrom, winTo, recvDays, noDrivers, retail, day? (only that day) }]. Cheapest insertion, then 2-opt per route.
+// pool: [{ id, lat, lng, cases, origin, winFrom, winTo, recvDays, noDrivers, retail, day? (only that day) }].
+// v58: split by area first (sweep around Fall River, one seed per van needed), then cheapest insertion with a cost for
+// starting another van and for long days, then move stops between vans while it gets better, then 2-opt per van.
 export function planRoutes(routes, pool, start, cfg) {
-  const R = routes.map(r => ({ ...r, stops: r.stops.slice() })), cost = st => routeTimes(st, start, cfg);
+  const c = planCfg(cfg), R = routes.map(r => ({ ...r, stops: r.stops.slice() })), cost = st => routeTimes(st, start, c);
   const okTruck = (r, s) => s.retail !== false || !RETAIL_ONLY.includes(String(r.truck).toUpperCase());
   const fits = (r, s) => (!s.day || s.day === r.day) && receivesOn(s, r.day) && okTruck(r, s) && !barredDrivers(s, r.crew).length;
   const unplaced = [], has = s => typeof s.lat === "number" && typeof s.lng === "number";
   const todo = pool.filter(s => { if (!has(s)) { unplaced.push({ s, why: "No map location yet (add the address)" }); return false; } return true; });
+  const t0 = hhmm(c.start) ?? 360, soft = (hhmm(c.backBy) ?? 960) - 60, OPEN = 30;
+  const fixedN = new Map(R.map(r => [r, r.stops.length]));
+  // what a van's day "costs": its minutes, growing faster as the day gets long (so long days get split), + a small fee for using a van, + double past an hour before back-by
+  const dayCost = (r, st) => { if (!st.length) return 0; const t = cost(st); if (!t.ok) return Infinity; const dur = t.back - t0; return dur + 0.002 * dur * dur + (fixedN.get(r) ? 0 : OPEN) + 2 * Math.max(0, t.back - soft); };
   const opts = s => R.filter(r => fits(r, s)).length, far = s => geoMiles(start, s);
-  todo.sort((a, b) => opts(a) - opts(b) || (!!(b.winTo || b.winFrom) - !!(a.winTo || a.winFrom)) || far(b) - far(a));
-  for (const s of todo) {
-    let best = null;
-    for (const r of R) {
-      if (!fits(r, s)) continue;
-      const base = cost(r.stops).back;
-      for (let i = 0; i <= r.stops.length; i++) {
-        const st = [...r.stops.slice(0, i), s, ...r.stops.slice(i)], t = cost(st);
-        if (t.ok && (!best || t.back - base < best.d)) best = { r, st, d: t.back - base };
+  const work = s => Math.min(c.stopMax, Math.max(c.stopMin, c.stopBase + c.stopPerCase * (s.parts || [s]).reduce((n, p) => n + (p.cases == null || p.cases === "" ? c.defCases : +p.cases), 0))) + 30;
+  // 1. seeds: how many vans the work needs, split the stops by direction from Fall River, seed each slice with its farthest stop
+  const empty = R.filter(r => !r.stops.length), cap = ((hhmm(c.backBy) ?? 960) - t0 - 90) * 0.55;
+  let k = Math.min(empty.length, Math.max(0, Math.ceil(todo.reduce((n, s) => n + work(s), 0) / cap) - (R.length - empty.length)));
+  if (!k && todo.length && R.length === empty.length) k = 1;
+  const bear = s => Math.atan2(s.lng - start.lng, s.lat - start.lat), seeded = new Set();
+  if (k > 0) {
+    const sw = todo.slice().sort((a, b) => bear(a) - bear(b)), tot = sw.reduce((n, s) => n + work(s), 0); let acc = 0; const slices = Array.from({ length: k }, () => []);
+    for (const s of sw) { slices[Math.min(k - 1, Math.floor(acc / (tot / k)))].push(s); acc += work(s); }
+    for (const sl of slices) {
+      for (const s of sl.slice().sort((a, b) => far(b) - far(a))) {
+        const r = empty.filter(r => !r.stops.length && fits(r, s)).sort((x, y) => x.day < y.day ? -1 : x.day > y.day ? 1 : 0)[0];
+        if (r && cost([s]).ok) { r.stops = [s]; seeded.add(s); break; }
       }
     }
+  }
+  // 2. cheapest insertion, hardest stops first
+  const bestSpot = (s, skip) => {
+    let best = null;
+    for (const r of R) {
+      if (r === skip || !fits(r, s)) continue;
+      const base = dayCost(r, r.stops);
+      for (let i = 0; i <= r.stops.length; i++) {
+        const st = [...r.stops.slice(0, i), s, ...r.stops.slice(i)], d = dayCost(r, st) - base;
+        if (d < Infinity && (!best || d < best.d)) best = { r, st, d };
+      }
+    }
+    return best;
+  };
+  const rest = todo.filter(s => !seeded.has(s)).sort((a, b) => opts(a) - opts(b) || (!!(b.winTo || b.winFrom) - !!(a.winTo || a.winFrom)) || far(b) - far(a));
+  for (const s of rest) {
+    const best = bestSpot(s);
     if (best) { best.r.stops = best.st; continue; }
     const why = !R.some(r => (!s.day || s.day === r.day)) ? "Its day isn't being planned"
       : !R.some(r => (!s.day || s.day === r.day) && receivesOn(s, r.day)) ? "Doesn't take deliveries on the days picked"
@@ -557,6 +588,17 @@ export function planRoutes(routes, pool, start, cfg) {
       : !R.some(r => fits(r, s)) ? "Every truck has a driver this store asked not to get"
       : (s.winFrom || s.winTo) ? "Can't make its delivery window, or the trucks would be back too late" : "Trucks are full (would be back too late)";
     unplaced.push({ s, why });
+  }
+  // 3. move single planned stops to another van while the total gets cheaper (fixed cards stay put)
+  const mine = new Set(todo);
+  for (let pass = 0; pass < 4; pass++) {
+    let moved = false;
+    for (const r of R) for (const s of r.stops.slice()) {
+      if (!mine.has(s)) continue;
+      const without = r.stops.filter(x => x !== s), save = dayCost(r, r.stops) - dayCost(r, without), b = bestSpot(s, r);
+      if (b && b.d < save - 1) { r.stops = without; b.r.stops = b.st; moved = true; }
+    }
+    if (!moved) break;
   }
   for (const r of R) {               // 2-opt: shorter day, windows still kept
     let cur = cost(r.stops), improved = r.stops.length > 2;
@@ -584,16 +626,16 @@ function dayOf(w) {
 const DAYTOK = "(?:mon(?:day)?s?|tue(?:s(?:day)?)?s?|wed(?:nesday)?s?|thu(?:r(?:s(?:day)?)?)?s?|fri(?:day)?s?|sat(?:urday)?s?|sun(?:day)?s?|m|tu|w|th|f)\\.?";
 function parseDays(t) {
   const no = new Set();
-  for (const m of t.matchAll(new RegExp(`\\b(?:no|not on|avoid(?:s)?(?: deliveries on)?|closed(?: on)?)\\s+(${DAYTOK})\\b`, "gi"))) { const d = dayOf(m[1]); if (d != null) no.add(d); }
+  for (const m of t.matchAll(new RegExp(`\\b(?:no(?: deliver(?:y|ies)(?: on)?)?|not on|avoid(?:s)?(?: deliveries on)?|closed(?: on)?)\\s+(${DAYTOK})\\b`, "gi"))) { const d = dayOf(m[1]); if (d != null) no.add(d); }
   const R = new RegExp(`\\b(${DAYTOK})\\s*(?:-|–|—|thru|through|to)\\s*(${DAYTOK})\\b`, "i");
   let m = t.match(R), days = null;
-  if (m && !/^(m|tu|w|th|f)$/i.test(m[1] + "") || (m && /^(m|tu|w|th|f)$/i.test(m[1]) && /^(m|tu|w|th|f)\.?$/i.test(m[2]))) {
+  if (m) {
     const a = dayOf(m[1]), b = dayOf(m[2]);
     if (a != null && b != null && a <= b) { days = []; for (let d = a; d <= b; d++) days.push(d); }
   }
   if (!days) {   // a list of full day names: "Mondays and Wednesdays", "Wednesday or Thursday", "Mon - Wed + FRI"
-    const L = [...t.matchAll(/\b(mon|tues?|wednes|thurs?|fri|satur|sun)(?:day)?s?\b/gi)].map(x => dayOf(x[1])).filter(d => d != null && !no.has(d));
-    if (L.length >= 1 && /day/i.test(t)) days = [...new Set(L)].sort();
+    const L = [...t.matchAll(/\b(mon|tues?|wed(?:nes)?|thurs?|fri|satur|sun)(?:day)?s?\b/gi)].map(x => dayOf(x[1])).filter(d => d != null && !no.has(d));
+    if (L.length >= 1 && (/day/i.test(t) || new Set(L).size >= 2)) days = [...new Set(L)].sort();
   } else {
     for (const x of t.matchAll(/\+\s*(mon|tue|wed|thu|fri|sat|sun)[a-z]*/gi)) { const d = dayOf(x[1]); if (d != null && !days.includes(d)) days.push(d); }
   }
@@ -609,13 +651,22 @@ const hm = (h, m, ap, other) => {
 function parseTimes(t) {
   const T = "(\\d{1,2})(?::?(\\d{2}))?\\s*(am|pm|a\\.m\\.|p\\.m\\.|a(?![a-z])|p(?![a-z]))?";
   const R = new RegExp(`(?<![\\d/$.])${T}\\s*(?:-|–|—|to|until|till)\\s*${T}(?![\\d/%])`, "gi");
+  const got = [];
   for (const m of t.matchAll(R)) {
     const a = { h: m[1], m: m[2], ap: (m[3] || "").replace(/\./g, "").replace(/^(a|p)$/, "$1m") }, b = { h: m[4], m: m[5], ap: (m[6] || "").replace(/\./g, "").replace(/^(a|p)$/, "$1m") };
     if (!a.ap && !b.ap && !/hour|window|time|receiv|deliver|intake|between|prefer|any ?day|\b(mon|tue|wed|thu|fri)[a-z]*\b[\s:]*$/i.test(t.slice(Math.max(0, m.index - 60), m.index))) continue;
     if (a.m && a.m.length === 2 && !m[0].includes(":") && +a.h > 12) continue;   // phone numbers etc.
     let to = hm(b.h, b.m, b.ap), from = hm(a.h, a.m, a.ap, { h: b.h, ap: b.ap || (to && +to.slice(0, 2) >= 12 ? "pm" : "am") });
     if (from && to && to < from && !b.ap) to = hm(+b.h + 12 > 21 ? b.h : b.h, b.m, "pm");
-    if (from && to && to > from) return { winFrom: from, winTo: to };
+    if (from && to && to > from) got.push({ winFrom: from, winTo: to, at: m.index, end: m.index + m[0].length });
+  }
+  if (got.length) {
+    const w = { winFrom: got[0].winFrom, winTo: got[0].winTo }, g2 = got[1], gap = g2 ? hhmm(g2.winFrom) - hhmm(w.winTo) : 0;
+    // "9am-12pm; 1pm-4pm" or "9-4 (cannot arrive between 12pm-1pm)": one window with a break
+    const brkWord = g2 && /(cannot|can't|no|not)\s+(arrive|deliver|receiv)|lunch|closed/i.test(t.slice(got[0].end, g2.at + 5));
+    if (g2 && brkWord && g2.winFrom >= w.winFrom && g2.winTo <= w.winTo) { w.brkFrom = g2.winFrom; w.brkTo = g2.winTo; }
+    else if (g2 && gap > 0 && gap <= 120 && t.slice(got[0].end, g2.at).length < 40) { w.brkFrom = w.winTo; w.brkTo = g2.winFrom; w.winTo = g2.winTo; }
+    return w;
   }
   const af = t.match(/\bafter\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/i);
   if (af && /hour|window|receiv|deliver/i.test(t)) { const f = hm(af[1], af[2], af[3]); if (f) return { winFrom: f, winTo: "" }; }
@@ -624,12 +675,40 @@ function parseTimes(t) {
   if (/before noon/i.test(t)) return { winFrom: "", winTo: "12:00" };
   return null;
 }
-export function parseRecv(text) {
-  const t = String(text || "").replace(/\s+/g, " ");
+// town: the store's own town. Notes often list several locations of one company ("Receiving - Worcester: … Receiving - Hudson: …");
+// only the part about this store's town is read. towns: every town name the board knows (to spot where sections start).
+export function pickSection(text, town, towns) {
+  const t = String(text || ""), me = String(town || "").trim().toLowerCase();
+  const names = [...new Set((towns || []).map(x => String(x || "").trim().toLowerCase()).filter(x => x.length > 2))];
+  if (!names.length) return t;
+  const esc = x => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), hits = [];
+  const re = new RegExp("\\b(" + names.sort((a, b) => b.length - a.length).map(esc).join("|") + ")\\b", "gi");
+  for (const m of t.matchAll(re)) hits.push({ at: m.index, town: m[1].toLowerCase() });
+  if (new Set(hits.map(x => x.town)).size < 2 && !(hits.length && me && !hits.some(x => x.town === me))) return t;   // one location only
+  const mine = hits.filter(x => x.town === me);
+  if (!mine.length) return t.slice(0, hits[0].at);                    // other locations only: keep the general part before them
+  // towns written together ("Dudley/Taunton/Lynn:") share one section: it runs until a town outside that group
+  let out = t.slice(0, hits[0].at);
+  for (const h0 of mine) {
+    const grp = new Set([me]); let i = hits.indexOf(h0);
+    for (let j = i - 1; j >= 0 && /^\s*(?:[\/,&+]|and)\s*$/i.test(t.slice(hits[j].at + hits[j].town.length, hits[j + 1].at)); j--) grp.add(hits[j].town);
+    for (let j = i + 1; j < hits.length && /^\s*(?:[\/,&+]|and)\s*$/i.test(t.slice(hits[j - 1].at + hits[j - 1].town.length, hits[j].at)); j++) grp.add(hits[j].town);
+    const nx = hits.find(x => x.at > h0.at && !grp.has(x.town)); out += " " + t.slice(h0.at, nx ? nx.at : t.length);
+  }
+  return out;
+}
+export function parseRecv(text, town, towns) {
+  const t = pickSection(String(text || "").replace(/\s+/g, " "), town, towns);
   const out = {};
   const days = parseDays(t); if (days) out.recvDays = days;
   const w = parseTimes(t); if (w) Object.assign(out, w);
   const c = t.match(/(\d{1,3})\s*(?:-\s*)?(?:min(?:ute)?s?|mins?)\.?\s*(?:prior|before|ahead|out|in advance|notice|away|beforehand)/i) || t.match(/call\w*[^.]{0,40}?(\d{1,3})\s*min/i);
   if (c && +c[1] >= 5 && +c[1] <= 120) out.callAhead = +c[1];
+  const me = t.match(/last (two|2|three|3|one|1)(?:\s*\(\d\))? (?:business )?days? of (?:the|each) month/i);
+  if (me) out.noMonthEnd = { one: 1, two: 2, three: 3 }[me[1].toLowerCase()] || +me[1];
+  const ap = [], nt = t.match(/(\d{1,3})\s*(?:-\s*)?(?:hours?|hrs?)\s*(?:notice|in advance|before|prior|advance notice)/i);
+  if (/appointment|calendly|portal|book(?:ed|ing)? (?:in|through|a slot)|check portal|must (?:be )?schedul/i.test(t)) ap.push(/calendly/i.test(t) ? "Book in Calendly" : /portal/i.test(t) ? "Book in their portal" : "Appointment only");
+  if (nt && +nt[1] >= 12 && +nt[1] <= 168) ap.push(nt[1] + " h notice");
+  if (ap.length) out.appt = ap.join(" · ");
   return out;
 }
