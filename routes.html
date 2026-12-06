@@ -230,6 +230,7 @@ function prefChips(s, full) {
   if (w || days) out.push(chip("🕘 " + ([full ? days : "", w].filter(Boolean).join(" ") || days)));
   if (+b.callAhead > 0) out.push(chip(`📞 ${b.callAhead} min`));
   if (b.appt) out.push(chip("📅 " + b.appt, "warn"));
+  if (b.recvCheck) out.push(h("span", { class: "chip warn", title: b.recvCheck }, "⚠ Check hours"));
   if (+b.noMonthEnd > 0 && full) out.push(chip(`Not the last ${b.noMonthEnd} days of the month`));
   if ((b.noDrivers || []).length) out.push(h("span", { class: "chip warn", title: "Don't send: " + b.noDrivers.join(", ") }, full ? "🚫 " + b.noDrivers.join(", ") : `🚫 ${b.noDrivers.length} driver${b.noDrivers.length > 1 ? "s" : ""}`));
   if (extra.length) out.push(full ? extra.map(p => chip((p.driver ? "⭐ " : "🗒 ") + p.text, "note")) : h("span", { class: "chip note", title: extra.map(p => p.text).join("\n") }, `⭐ ${extra.length} pref${extra.length > 1 ? "s" : ""}`));

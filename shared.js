@@ -664,7 +664,7 @@ function parseTimes(t) {
     const w = { winFrom: got[0].winFrom, winTo: got[0].winTo }, g2 = got[1], gap = g2 ? hhmm(g2.winFrom) - hhmm(w.winTo) : 0;
     // "9am-12pm; 1pm-4pm" or "9-4 (cannot arrive between 12pm-1pm)": one window with a break
     const brkWord = g2 && /(cannot|can't|no|not)\s+(arrive|deliver|receiv)|lunch|closed/i.test(t.slice(got[0].end, g2.at + 5));
-    if (g2 && brkWord && g2.winFrom >= w.winFrom && g2.winTo <= w.winTo) { w.brkFrom = g2.winFrom; w.brkTo = g2.winTo; }
+    if (g2 && brkWord && g2.winFrom > w.winFrom && g2.winTo < w.winTo) { w.brkFrom = g2.winFrom; w.brkTo = g2.winTo; }
     else if (g2 && gap > 0 && gap <= 120 && t.slice(got[0].end, g2.at).length < 40) { w.brkFrom = w.winTo; w.brkTo = g2.winFrom; w.winTo = g2.winTo; }
     return w;
   }
@@ -677,16 +677,25 @@ function parseTimes(t) {
 }
 // town: the store's own town. Notes often list several locations of one company ("Receiving - Worcester: … Receiving - Hudson: …");
 // only the part about this store's town is read. towns: every town name the board knows (to spot where sections start).
-export function pickSection(text, town, towns) {
+export function pickSection(text, town, towns) { return sectionOf(text, town, towns).text; }
+// mode: "all" (one location, or no towns known), "mine" (this store's own section), "other" (only other locations: general part only)
+export function sectionOf(text, town, towns) {
   const t = String(text || ""), me = String(town || "").trim().toLowerCase();
   const names = [...new Set((towns || []).map(x => String(x || "").trim().toLowerCase()).filter(x => x.length > 2))];
-  if (!names.length) return t;
+  if (!names.length) return { text: t, mode: "all" };
   const esc = x => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), hits = [];
   const re = new RegExp("\\b(" + names.sort((a, b) => b.length - a.length).map(esc).join("|") + ")\\b", "gi");
-  for (const m of t.matchAll(re)) hits.push({ at: m.index, town: m[1].toLowerCase() });
-  if (new Set(hits.map(x => x.town)).size < 2 && !(hits.length && me && !hits.some(x => x.town === me))) return t;   // one location only
+  for (const m of t.matchAll(re)) {
+    // only a heading starts a section: "Worcester:", "Receiving - Hudson", "LOWELL RETAIL", "Dudley/Taunton/Lynn", start of a line part
+    const after = t.slice(m.index + m[0].length, m.index + m[0].length + 12), before = t.slice(Math.max(0, m.index - 16), m.index);
+    const head = /^\s*(?:[:\/|&,]|[-–—]\s*[A-Z]|(?:receiv|store|location|retail|deliver|intake|is\b|hours))/i.test(after) && !/^\s*-\s*,/.test(after)
+      || /(?:receiving|location|store|hours)\s*[-–—:]?\s*$/i.test(before) || /(?:^|[¦|\/]\s*)$/.test(before) || (m[0] === m[0].toUpperCase() && m[0].length > 3);
+    if (head) hits.push({ at: m.index, town: m[1].toLowerCase() });
+  }
+  const set = new Set(hits.map(x => x.town));
+  if (!hits.length || (set.size === 1 && (!me || set.has(me)))) return { text: t, mode: "all" };
   const mine = hits.filter(x => x.town === me);
-  if (!mine.length) return t.slice(0, hits[0].at);                    // other locations only: keep the general part before them
+  if (!mine.length) return { text: t.slice(0, hits[0].at), mode: "other" };   // other locations only: keep the general part before them
   // towns written together ("Dudley/Taunton/Lynn:") share one section: it runs until a town outside that group
   let out = t.slice(0, hits[0].at);
   for (const h0 of mine) {
@@ -695,10 +704,10 @@ export function pickSection(text, town, towns) {
     for (let j = i + 1; j < hits.length && /^\s*(?:[\/,&+]|and)\s*$/i.test(t.slice(hits[j - 1].at + hits[j - 1].town.length, hits[j].at)); j++) grp.add(hits[j].town);
     const nx = hits.find(x => x.at > h0.at && !grp.has(x.town)); out += " " + t.slice(h0.at, nx ? nx.at : t.length);
   }
-  return out;
+  return { text: out, mode: "mine" };
 }
 export function parseRecv(text, town, towns) {
-  const t = pickSection(String(text || "").replace(/\s+/g, " "), town, towns);
+  const sec = sectionOf(String(text || "").replace(/\s+/g, " "), town, towns), t = sec.text;
   const out = {};
   const days = parseDays(t); if (days) out.recvDays = days;
   const w = parseTimes(t); if (w) Object.assign(out, w);
@@ -710,5 +719,6 @@ export function parseRecv(text, town, towns) {
   if (/appointment|calendly|portal|book(?:ed|ing)? (?:in|through|a slot)|check portal|must (?:be )?schedul/i.test(t)) ap.push(/calendly/i.test(t) ? "Book in Calendly" : /portal/i.test(t) ? "Book in their portal" : "Appointment only");
   if (nt && +nt[1] >= 12 && +nt[1] <= 168) ap.push(nt[1] + " h notice");
   if (ap.length) out.appt = ap.join(" · ");
+  if (sec.mode === "other") Object.defineProperty(out, "otherOnly", { value: true });   // not in JSON: the caller keeps old hours and flags the store
   return out;
 }
