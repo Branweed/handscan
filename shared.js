@@ -340,33 +340,49 @@ export const vanRunsOn = (truck, day) => { const d = VAN_DAYS[String(truck || ""
 // Retail drop = not a bulk order and not a non-retail license (MP, MC…). No license: retail unless bulk.
 export const isRetail = s => !s.bulk && !/^M[A-QS-Z]/i.test(String(s.license || "").trim());
 export const plannedTruck = t => { const c = String(t || "").trim().toUpperCase(); return !c || OUR_VANS.includes(c) || (DEMO && /^T\d$/.test(c)); };   // demo data uses T1, T2
+// "WEDNESDAY 12/17/26" when 12/17 is a Thursday: the weekday wins (nearest date with that weekday) and a warning is kept.
+const DOWS = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
+function dowDay(m, year, warns) {
+  const y = m[4] ? (m[4].length === 2 ? "20" + m[4] : m[4]) : String(year), day = `${y}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`;
+  const want = DOWS.indexOf(m[1].slice(0, 3).toUpperCase()), d = new Date(day + "T12:00");
+  if (want < 0 || isNaN(d) || d.getDay() === want) return day;
+  let k = want - d.getDay(); if (k > 3) k -= 7; if (k < -3) k += 7;
+  const fixed = new Date(d.getTime() + k * 864e5), iso = `${fixed.getFullYear()}-${String(fixed.getMonth() + 1).padStart(2, "0")}-${String(fixed.getDate()).padStart(2, "0")}`;
+  const full = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+  const w = `"${m[0].trim()}": ${m[2]}/${m[3]} is a ${full[d.getDay()]}, so it's read as ${full[want]} ${fixed.getMonth() + 1}/${fixed.getDate()}.`;
+  if (!warns.includes(w)) warns.push(w);
+  return iso;
+}
+// Returns the invoice lines; out.slots = truck-days named on the sheet (day, truck, crew, holds = placeholder stops like "Seekonk"),
+// even with no invoices yet (next week's template), and out.warns = headings whose date and weekday disagree.
 export function parseSheet(grid, year = new Date().getFullYear()) {
-  const cols = [], out = [];
+  const cols = [], out = [], warns = [], slots = {};
+  const slotOf = col => col.day && !col.skip && col.truck && plannedTruck(col.truck) ? (slots[col.day + "|" + col.truck] ||= { day: col.day, truck: col.truck, crew: col.crew.slice(), holds: [] }) : null;
+  out.warns = warns; out.slots = slots;
   let above = [];                                                 // days from heading-only cells in the row above (Docs: "MONDAY 11/30/26" row over the orders)
   for (const row of grid) { const hdr = []; row.forEach((cell, c) => {
     const lines = cell.lines || String(cell.text || "").split(/\n/).map(t => ({ text: t, bg: cell.bg, fg: cell.fg }));
     const multi = lines.length > 1;
     const col = multi ? { day: above[c] || "", truck: "", crew: [], skip: false } : (cols[c] ||= { day: "", truck: "", crew: [], skip: false });
     const only = lines.map(l => String(l.text || "").trim()).filter(Boolean);
-    if (!multi && only.length === 1 && DOW.test(only[0]) && only[0].replace(DOW, "").trim().length < 3) {
-      const m = only[0].match(DOW); hdr[c] = `${m[4] ? (m[4].length === 2 ? "20" + m[4] : m[4]) : year}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`; }
+    if (!multi && only.length === 1 && DOW.test(only[0]) && only[0].replace(DOW, "").trim().length < 3) hdr[c] = dowDay(only[0].match(DOW), year, warns);
     const truckLine = t => {
       let m = t.match(/^([A-Za-z][A-Za-z0-9 ]{1,20}?)\s*:\s*(.*)$/);
-      if (m) { const k = m[1].trim().toLowerCase(), code = SHEET_TRUCKS[k] || (/^[a-z]{1,3}\d{1,4}$/i.test(m[1].trim()) ? m[1].trim().toUpperCase() : "");
-        if (code) { col.truck = code; col.crew = m[2].split(/\s*(?:,|&|\/|\band\b)\s*/i).map(x => x.trim()).filter(Boolean); return true; } }
-      if (/^[A-Z]{2,4}\d{0,3}$/.test(t)) { col.truck = t; col.crew = []; return true; }
+      if (m) { const k = m[1].trim().toLowerCase(), code = SHEET_TRUCKS[k] || (/^[a-z]{1,3}\d{1,4}$/i.test(m[1].trim()) || /^[A-Z]{2,4}\d{0,3}$/.test(m[1].trim()) ? m[1].trim().toUpperCase() : "");   // "W99: …", "YGP: tbd"
+        if (code) { col.truck = code; col.crew = m[2].split(/\s*(?:,|&|\/|\band\b)\s*/i).map(x => x.trim()).filter(Boolean); slotOf(col); return true; } }
+      if (/^[A-Z]{2,4}\d{0,3}$/.test(t)) { col.truck = t; col.crew = []; slotOf(col); return true; }
       return false;
     };
     for (const ln of lines) {
       const t = String(ln.text || "").replace(/\s+/g, " ").trim(); if (!t) continue;
       let m = t.match(DOW);
-      if (m) { const y = m[4] ? (m[4].length === 2 ? "20" + m[4] : m[4]) : String(year), rest = t.replace(DOW, "").trim();
-        col.day = `${y}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`; col.truck = ""; col.crew = []; col.skip = false;
+      if (m) { const rest = t.replace(DOW, "").trim();
+        col.day = dowDay(m, year, warns); col.truck = ""; col.crew = []; col.skip = false;
         if (rest.length < 3 || truckLine(rest)) continue; }
       if (/^reserved\b|\bdo not draft\b/i.test(t)) { col.skip = true; continue; }   // Brandon: skip everything under "Reserved: DO NOT DRAFT" for now
       if (col.skip || truckLine(t)) continue;
       m = t.match(INV);
-      if (!m) continue;                                           // notes, placeholders without an invoice #
+      if (!m) { const sl = slotOf(col); if (sl && /\bpull\b/i.test(t)) sl.holds.push(t.replace(/\*+/g, "").replace(/\s*pull\b.*$/i, "").trim()); continue; }   // placeholder ("Seekonk pull 1x"): kept on the truck-day skeleton
       if (/^(fall river|lakeville)$/.test(normName(m[1]))) continue;   // reserved numbers ("Fall River 17568"): our own site, not a store
       const r = m[4].replace(/^[\s*^]+/, "").match(/^(?:pull\s+(\d+)\s*x\b\s*(?:(\d+)\b)?\s*(?:cases?\b)?)?\s*(.*)$/i);
       const origin = colorOrigin(ln.bg) || colorOrigin(ln.fg) || colorOrigin(cell.bg) || colorOrigin(cell.fg);

@@ -49,7 +49,7 @@ Repo is public: no passwords, driver names or employee IDs here.
 - Not testable here; syntax-checked only. Goal: a tag through plastic in 1–2 s. Brandon timed v31 at ~3 s or more, depending on angle and focus; the Pickup Board scanner (visual-shopping-list `app.js`, plain `det.detect(video)` at 720p, 4 retail formats) felt much faster, so v35 borrows that. If still slow, next ideas: 720p instead of 1080p for the untouched frames, drop Code 39, skip the contrast pass on phones where `bcs-favor` is full.
 
 ## Publishing
-- Edit, bump `VERSION` in `sw.js` (now `manifest-check-v56`), push. Rule changes also go in the Firebase console.
+- Edit, bump `VERSION` in `sw.js` (now `manifest-check-v57`), push. Rule changes also go in the Firebase console.
 - Demo mode: apiKey starting with "PASTE" in `shared.js`.
 - Claude can't type passwords or create accounts.
 
@@ -60,7 +60,7 @@ Repo is public: no passwords, driver names or employee IDs here.
 - Dec 1 (v36): `tests/p_prefs.js` passed: chips, editor save, wrong-day chip, review line + Mon warning, run carries only driver-facing prefs, phone banner + call button, no console errors. Barred-driver warning checked in node only (CSV uploads have no crew). `b_flow.js` times out on v35 too: its hard-coded 2026-10-27 no longer matches the demo plan (seeded on this week's Tuesday); fix the test dates.
 
 ## Done Dec 1 (v39)
-- `bash tests/run.sh` runs every demo test (makes `/tmp/hs-copy`, serves it with `tests/serve.js`, PASS/FAIL, logs in `/tmp/hs-logs`). All 18 pass (v56). Tests fake OSRM with `tests/osrm-stub.js` (wired in common.js and p_plan.js). b_flow now uses this week's Tuesday.
+- `bash tests/run.sh` runs every demo test (makes `/tmp/hs-copy`, serves it with `tests/serve.js`, PASS/FAIL, logs in `/tmp/hs-logs`). All 19 pass (v57). Tests fake OSRM with `tests/osrm-stub.js` (wired in common.js and p_plan.js). b_flow now uses this week's Tuesday.
 - Scanner A/B: open the app once with `?scan=fast` (remembered; `?scan=normal` turns it off): untouched frames go to the reader at 720p, camera stays 1080p. Title shows ⚡ when on. Default unchanged.
 - Route Board invoice review: "Copy text" button on "Text read from the file".
 - "Copy paste for Claude" (text + HTML, now up to 200k chars of HTML) is how Brandon sends a paste; Claude can also read it straight off his clipboard (computer use, clipboard read).
@@ -82,6 +82,13 @@ Repo is public: no passwords, driver names or employee IDs here.
 - Tests: `tests/docs_paste.js`, `tests/p_plan.js` serve the repo through Playwright routing (no web server, demo mode by rewriting apiKey on the fly). Both pass. The older tests still need the http.server copy, which this workspace refused to start this session.
 - Known: insertion packs nearby stops onto as few truck-days as fit (empty truck-days are fine); no real drive times.
 
+## Live Doc + week skeleton (Dec 6, v57)
+- The transport Doc is shared view-only with Brandon's personal Google (the account on Claude's Drive connector). Claude reads it live with `read_file_content`, Doc id `1aSUFFk85XZpmj6rYeJ-45URp7CYQMqzSGqGI0G4byTs` (newest week on top, ~12k tokens for the whole Doc). That text has **no colors**, so MIP/Flower still needs Brandon's paste on the Route Board; use the read to check what's new/undated.
+- Skeleton: `parseSheet` now also returns `out.slots` (truck-days named on the sheet: day, truck, crew, `holds` = placeholder lines like "Seekonk pull 1x") even with no invoice yet, and `out.warns`. Add from sheet saves them in `buyers/_slots` {days: {date: {truck: {crew, holds}}}} (drops weeks older than 2 weeks; merge, so a truck removed from a day stays until older than that). Board day columns show "W99: crew · N placeholders"; `crewOf` uses slot crews before `trucks/*.crew`; Plan routes ticks only the slot trucks on days that have slots. Placeholders are not timed yet.
+- Wrong date headings: `dowDay` trusts the weekday (nearest date) and warns in the paste review. The Doc's Dec 14 week says WED 12/17, THU 12/18, FRI 12/19 (real: 12/16, 12/17, 12/18).
+- Fix: "YGP: tbd" (code + colon + words) is now a truck heading; before, YGP's Monday Dec 7 orders were filed under White Widow.
+- Test `tests/s_skeleton.js`.
+
 ## Apex buyers import (Dec 1, v40)
 - Claude pulled Apex (app.apextrading.com, Brandon signed in to the built-in browser) via its own API: `POST /b-api/buyers/paginated` {page} (10 per page, 80 pages, sequential only: parallel gets refused), then `GET /b-api/buyers/<uuid>` per buyer (coordinates, notes, receiving_* fields; 4 at a time OK). ~8 min total.
 - Kept 523 active buyers (ordered before, or stage Active/First Order/Occasional). Saved 530 writes → 520 `buyers` docs (key = license, or name): name, license, address, lat/lng (`geo: "apex"`), `apexName`, `apexGroup`, Receiving notes in office `notes` ("From Apex: …"), and `parseRecv` (shared.js) → `recvDays`/`winFrom`/`winTo`/`callAhead` with `prefSrc: "apex"`. Fill-empty-only. Script: `tests/apex_import.js` (runs in the Route Board tab with `window.__apex`).
@@ -99,6 +106,7 @@ Repo is public: no passwords, driver names or employee IDs here.
 4. Optional: the same sheet on the driver's phone run screen.
 
 ## Then, with Brandon, in order
+00. **v57:** hard refresh, Add from sheet: paste the Dec 7 week table and the Dec 14 week table from the Doc (both tables in one copy is fine). Check the date warning shows, day columns show crews, this week's cards are 📌 placed, YGP lines are gone. Then paste the undated bottom-right block and Plan routes (open this week: Thu WW/BW, Fri BW).
 0. **v53 check:** hard refresh, paste the whole transport table again (fixes the board: placed days get 📌/🔒, undated cards go back to Unscheduled; DO NOT DRAFT block skipped). Check MIP/Flower colors are right. Then Plan routes: placed truck-days show 🔒 and only free ones get the undated orders. Bare "Fall River 17568/17330" lines are skipped. (Brandon: ignore the bare "Fall River" lines, unknown origin.)
 0a. **v38 paste + Plan routes:** at work, copy the undated lower-right block from the transport Doc, paste on the Route Board (check FR/LV per line), add addresses for new stores, then Plan routes and check the days/trucks/times make sense. Also paste a whole day column. Check FR/LV came from the colors, cases/trucks/days right, then paste again and confirm it updates rather than duplicates. Tell Claude any line it missed (copy the text).
 0b. **v36 store preferences:** fill in a few real stores on the Route Board (hours, call ahead, no-send drivers, extras), upload a run for one, check the review warnings and the phone banner/tap-to-call.

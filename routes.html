@@ -248,6 +248,7 @@ function render() {
   if (R.profile === undefined || (R.profile && R.profile.role === "admin" && !R.loaded)) return swap(root, h("div", { class: "empty" }, "Loading…"));
   if (!R.profile || R.profile.role !== "admin") return swap(root, h("div", { class: "card empty" }, "This account isn't set up as an office admin."));
   R.start = R.buyers._start || null;
+  R.slots = (R.buyers._slots && R.buyers._slots.days) || {};
   swap(root, h("div", null,
     R.store.demo ? h("div", { class: "banner" }, "Demo mode: sample invoices, and everything stays in this browser.") : null,
     R.error ? h("div", { class: "banner bad" }, R.error, h("button", { class: "small", onclick: () => { R.error = ""; render(); } }, "OK")) : null,
@@ -283,12 +284,20 @@ function boardView() {
     h("div", { class: "cols", style: { gridTemplateColumns: `repeat(${cols.length}, minmax(200px, 1fr))` } }, cols),
     days.length ? null : h("div", { class: "card empty" }, "No delivery days left this week. Use › for next week."));
 }
+// Truck-days named on the transport sheet (crew + placeholder stops), saved by Add from sheet even before any invoice exists.
+const daySlots = day => Object.values((R.slots || {})[day] || {}).filter(x => x && plannedTruck(x.truck));
+function slotLines(day) {
+  const sl = daySlots(day); if (!sl.length) return null;
+  return h("div", { class: "slots" }, sl.map(x => h("div", { class: "meta", title: x.holds && x.holds.length ? "On the sheet without an invoice yet: " + x.holds.join(", ") : "" },
+    h("b", null, x.truck), (x.crew || []).length ? ": " + x.crew.join(" & ") : "", x.holds && x.holds.length ? ` · ${x.holds.length} placeholder${x.holds.length > 1 ? "s" : ""}` : "")));
+}
 function column(day, label, list, today, cls = "") {
   const el = h("div", { class: "col" + (today ? " today" : "") + (cls ? " " + cls : ""),
       ondragover: e => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; el.classList.add("over"); },
       ondragleave: e => { if (!el.contains(e.relatedTarget)) el.classList.remove("over"); },
       ondrop: e => { e.preventDefault(); el.classList.remove("over"); const id = e.dataTransfer.getData("text/plain"); if (id) moveTo(id, day); } },
     h("div", { class: "colh" }, h("b", null, label, today ? " · Today" : ""), h("span", { class: "meta" }, list.length ? String(visits(list).length) : "")),
+    day ? slotLines(day) : null,
     visits(list).map(card),
     list.length ? null : h("div", { class: "meta hint" }, day ? (matchMedia("(max-width:720px)").matches ? "No invoices" : "Drag invoices here") : "Nothing waiting"),
     day && list.length ? h("button", { class: "small", onclick: () => openDay(day) }, "Map and stop order") : null);
@@ -925,7 +934,8 @@ const planStop = s => { const b = buyerOf(s); return { id: s.id, lat: b.lat, lng
 const visitStop = g => g.length > 1 ? { ...planStop(g[0]), ids: g.map(x => x.id), cases: casesOf(g) || null, origin: g.some(x => (x.origin || "FR") === "FR") ? "FR" : "LV",
   retail: g.every(x => planStop(x).retail), parts: g.map(x => ({ cases: x.cases, origin: x.origin || "FR" })) } : { ...planStop(g[0]), ids: [g[0].id] };
 const truckCodes = () => [...new Set([...R.trucks, ...R.stops.map(s => s.truck)].filter(Boolean).filter(plannedTruck))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-const crewOf = (day, truck) => { const c = [...new Set(truckStops(day, truck).flatMap(s => s.crew || []))]; return c.length ? c : (R.truckCrew[truck] || []); };
+const crewOf = (day, truck) => { const c = [...new Set(truckStops(day, truck).flatMap(s => s.crew || []))]; const sl = ((R.slots || {})[day] || {})[truck];
+  return c.length ? c : sl && (sl.crew || []).length ? sl.crew : (R.truckCrew[truck] || []); };
 const tclock = m => fmtClock(clockOf(m));
 // Road times load in the background the first time a day is shown, then the board redraws (once per set of stops).
 const roadTried = new Set();
@@ -949,7 +959,7 @@ function openPlan(onlyDay) {
   if (!hasLL(R.start)) { editStart(); return; }
   const today = iso(new Date()), days = onlyDay ? [onlyDay] : [0, 1, 2, 3, 4].map(i => iso(addDays(R.week, i)));
   const trucks = truckCodes(), cfg = planCfg(R.start.plan), on = {};
-  for (const d of days) { const used = [...new Set(dayStops(d).map(s => s.truck).filter(Boolean))]; const runs = trucks.filter(t => vanRunsOn(t, d)); on[d] = new Set((onlyDay ? (used.length ? used : runs) : d > today ? runs : []).filter(t => !lockedRun(d, t))); }
+  for (const d of days) { const used = [...new Set(dayStops(d).map(s => s.truck).filter(Boolean))]; const sl = daySlots(d).map(x => x.truck), runs = sl.length ? trucks.filter(t => sl.includes(t)) : trucks.filter(t => vanRunsOn(t, d)); on[d] = new Set((onlyDay ? (used.length ? used : runs) : d > today ? runs : []).filter(t => !lockedRun(d, t))); }
   let replan = !!onlyDay, result = null;
   const msg = h("div", { class: "err" }), out = h("div"), body = h("div");
   const num = (k, w = "70px") => h("input", { type: "number", step: "any", value: cfg[k], style: `max-width:${w}`, oninput: e => { cfg[k] = e.target.value === "" ? PLAN_DEFAULTS[k] : +e.target.value; } });
@@ -964,6 +974,7 @@ function openPlan(onlyDay) {
         days.map(d => h("tr", null, h("td", null, dayLabel(d) + (dayStops(d).length ? ` (${dayStops(d).length})` : "")),
           trucks.map(t => h("td", null, lockedRun(d, t) ? h("span", { title: "Already placed on the transport sheet (or sent): Plan routes leaves it alone" }, "🔒") : h("input", { type: "checkbox", checked: on[d].has(t), "aria-label": dayLabel(d) + " " + t, onchange: e => { e.target.checked ? on[d].add(t) : on[d].delete(t); } })))))),
       h("p", { class: "meta" }, "🔒 = already placed on the transport sheet: nothing is added to it or moved."),
+      days.some(d => daySlots(d).length) ? h("p", { class: "meta" }, "Days with crews on the transport sheet tick only those trucks. Placeholders (\"Seekonk pull 1x\") aren't timed yet: leave room for them.") : null,
       trucks.includes("WW") ? h("p", { class: "meta" }, "White Widow is ticked Mondays (instead of W99) and Fridays (instead of Berry White) and only gets retail drops. Tick other boxes to change a day.") : null,
       trucks.length ? null : h("p", { class: "err" }, "No trucks yet. Add them on the Office page (Trucks & phones)."),
       h("label", { class: "chk" }, h("input", { type: "checkbox", checked: replan, onchange: e => { replan = e.target.checked; } }),
@@ -1036,7 +1047,7 @@ function openPlan(onlyDay) {
 // ---- Add from sheet: paste cells copied from the Transport Schedule sheet ----
 const invKey = n => String(n || "").replace(/^0+/, "");
 function openSheet() {
-  let drafts = [];
+  let drafts = [], slots = {}, warns = [];
   const list = h("div", { style: { display: "flex", flexDirection: "column", gap: "8px" } }), msg = h("div", { class: "err" }), info = h("div", { class: "meta" });
   const addBtn = h("button", { class: "primary", type: "button", onclick: () => save() }, "Add to board");
   // Exact name, Apex name, or a sheet name answered before (saved on the buyer as sheetNames, or on an earlier card as sheetName).
@@ -1051,6 +1062,7 @@ function openSheet() {
   const setPick = (d, val) => { const q = normName(d.name); for (const x of drafts) if (x === d || (normName(x.name) === q && !x.known && !x.oldId && (!x.pick || x.pick === x.auto))) { x.pick = val; x.auto = ""; } redraw(); };
   function read(text, html) {
     const rows = parseSheet(sheetGrid(text, html), R.week.getFullYear());
+    Object.assign(slots, rows.slots); for (const w of rows.warns) if (!warns.includes(w)) warns.push(w);
     const seen = new Set(drafts.map(d => invKey(d.invoiceNo)));
     for (const x of rows) {
       if (seen.has(invKey(x.invoiceNo))) continue; seen.add(invKey(x.invoiceNo));
@@ -1061,8 +1073,9 @@ function openSheet() {
     }
     const colored = rows.some(x => x.origin);
     const nAuto = drafts.filter(d => d.auto).length, nAsk = drafts.filter(d => !d.known && !d.oldId && !d.pick).length;
-    info.textContent = rows.length ? `Read ${rows.length} invoice${rows.length === 1 ? "" : "s"}.` + (nAuto ? ` ${nAuto} store${nAuto === 1 ? "" : "s"} matched automatically (marked "check").` : "") + (nAsk ? ` ${nAsk} need an answer.` : "") + (colored ? " FR/LV taken from the cell colors." : " No cell colors came through, so check FR/LV (set to FR).")
-      : "No invoice lines found. Copy the cells straight from the sheet (lines look like: Store 12345 pull 1x 40).";
+    const nSl = Object.keys(slots).length;
+    info.textContent = (warns.length ? "⚠ " + warns.join(" ") + " " : "") + (nSl ? `${nSl} truck-day${nSl === 1 ? "" : "s"} with crews (saved as the week's skeleton). ` : "") + (rows.length ? `Read ${rows.length} invoice${rows.length === 1 ? "" : "s"}.` + (nAuto ? ` ${nAuto} store${nAuto === 1 ? "" : "s"} matched automatically (marked "check").` : "") + (nAsk ? ` ${nAsk} need an answer.` : "") + (colored ? " FR/LV taken from the cell colors." : " No cell colors came through, so check FR/LV (set to FR).")
+      : nSl ? "No invoice lines yet: only the skeleton will be saved." : "No invoice lines found. Copy the cells straight from the sheet (lines look like: Store 12345 pull 1x 40).");
     redraw();
   }
   function row(d) {
@@ -1093,14 +1106,22 @@ function openSheet() {
   }
   function redraw() {
     list.replaceChildren(...drafts.map(row));
-    const n = drafts.filter(d => d.use).length;
-    addBtn.textContent = n ? `Add ${n} to board` : "Add to board"; addBtn.disabled = !n;
+    const n = drafts.filter(d => d.use).length, nSl = Object.keys(slots).length;
+    addBtn.textContent = n ? `Add ${n} to board` : nSl ? `Save ${nSl} truck-day${nSl === 1 ? "" : "s"}` : "Add to board"; addBtn.disabled = !n && !nSl;
   }
   // Remember how the sheet spells a store (buyers/{key}.sheetNames) so it's never asked again. Re-pasting cards already on the board teaches it too.
   async function learn(key, name) {
     const b = R.buyers[key], q = normName(name); if (!b || !q) return;
     const seen = b.sheetNames || [];
     if (q !== normName(b.name) && q !== normName(b.apexName) && !seen.includes(q)) { b.sheetNames = [...seen, q]; await R.store.saveBuyer(key, { sheetNames: b.sheetNames }); }
+  }
+  // A day pasted again updates that day's skeleton (trucks, crews, placeholders). Kept in buyers/_slots { days: { "2026-12-14": { W99: {…} } } }.
+  async function saveSlots() {
+    const pasted = {}; for (const x of Object.values(slots)) (pasted[x.day] ||= {})[x.truck] = { truck: x.truck, crew: x.crew, holds: x.holds };
+    if (!Object.keys(pasted).length) return;
+    const cut = iso(addDays(mondayOf(new Date()), -14)), days = Object.fromEntries(Object.entries(R.slots || {}).filter(([d]) => d >= cut));   // drop old weeks
+    Object.assign(days, pasted); R.slots = days;
+    await R.store.saveBuyer("_slots", { name: "", days });
   }
   async function save() {
     const use = drafts.filter(d => d.use && String(d.name).trim());
@@ -1110,6 +1131,7 @@ function openSheet() {
     let added = 0, updated = 0; const ord = {}, pasteId = uid(), pasteAt = Date.now();
     const order = (day, truck) => { if (!day) return 0; const k = day + "|" + truck; return ord[k] = Math.max(ord[k] ?? -1, nextOrder(day, truck) - 1) + 1; };
     try {
+      await saveSlots();
       for (const d of use) {
         const day = d.day || "", truck = String(d.truck || "").trim().toUpperCase(), cases = d.cases === "" ? null : +d.cases;
         const extra = { cases, status: d.status || "", origin: d.origin || "FR", bulk: !!d.bulk, crew: d.crew || [], placed: !!day };   // a day on the sheet = already placed
@@ -1128,7 +1150,8 @@ function openSheet() {
           day, truck, order: order(day, truck), ...extra, sheetName: name, pasteId, pasteAt });
         added++;
       }
-      closeDialog(); flash([added ? `Added ${added}` : "", updated ? `updated ${updated}` : ""].filter(Boolean).join(", ") + " from the sheet.");
+      const nSl = Object.keys(slots).length;
+      closeDialog(); flash([added ? `Added ${added}` : "", updated ? `updated ${updated}` : "", nSl ? `${nSl} truck-day${nSl === 1 ? "" : "s"} saved` : ""].filter(Boolean).join(", ") + " from the sheet.");
     } catch (e) { msg.textContent = friendlyError(e); redraw(); }
   }
   let last = null;   // the last paste, so Brandon can send it to Claude when a line isn't read
