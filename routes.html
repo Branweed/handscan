@@ -14,6 +14,22 @@ body.board main{max-width:1600px}
 .rbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
 .rbar .wk{font-weight:800;font-size:17px;min-width:150px;text-align:center}
 .rbar .title{margin:0 6px}
+/* v56 phone layout: one column at screen width, today first, no sideways scrolling or pinch-zoom (body.board = beats the rules below) */
+@media (max-width:720px){
+  body.board main{padding:10px}
+  body.board .cols{grid-template-columns:1fr!important;overflow:visible;gap:10px}
+  body.board .col{min-height:0}body.board .col.unsched{order:99}
+  body.board .col .hint{padding:6px 4px}
+  body.board .rbar{gap:6px}body.board .rbar .wk{min-width:0;font-size:15px}body.board .rbar>span[style]{display:none}
+  body.board .rbar button{flex:1 1 auto}
+  body.board .top a.btn{padding:0 10px;font-size:13px}
+  body.board .rcard{padding:10px 12px}body.board .rcard b{font-size:15.5px}body.board .rcard .meta,body.board .oline{font-size:13.5px}
+  body.board .rcard .x{font-size:15px;padding:4px 8px}
+  body.board .dbody{padding:14px}body.board .dbody.wide{min-width:0}
+  body.board .pgrid,body.board .stbl{display:block;overflow-x:auto}
+  body.board dialog{width:100vw;max-width:100vw;margin:auto 0 0;border-radius:18px 18px 0 0}
+}
+
 .cols{display:grid;gap:12px;overflow-x:auto;padding-bottom:8px;align-items:start}
 .col{background:var(--card);border-radius:16px;padding:10px;min-height:440px;display:flex;flex-direction:column;gap:8px;box-shadow:0 1px 3px rgba(0,0,0,.08);border:2px solid transparent}
 .col.over{border-color:var(--primary);background:var(--soft)}
@@ -104,7 +120,7 @@ import * as P from "./manifest-parser.js";
 
 const root = document.getElementById("app"), $ = id => document.getElementById(id), dlg = $("dlg");
 const R = { store: null, user: undefined, profile: undefined, loaded: false, buyers: {}, stops: [], trucks: [], truckCrew: {}, driverNames: [], start: null,
-  week: mondayOf(new Date()), view: "board", day: "", truck: "", loop: true, error: "", flash: "", unsub: {}, undo: [],
+  week: /[?&]past=1/.test(location.search) ? mondayOf(new Date()) : homeWeek(), past: /[?&]past=1/.test(location.search), view: "board", day: "", truck: "", loop: true, error: "", flash: "", unsub: {}, undo: [],
   map: null, layer: null, fitFor: "", mapEl: h("div", { id: "map" }), sheetMapEl: h("div", { id: "smap" }), sheetMap: null, sheetLayer: null, sheetKey: "", sheetRoute: null, sheetErr: "", geoQ: [], geoRunning: false, geoTried: new Set() };
 
 (async () => {
@@ -151,6 +167,11 @@ function undoBtn() { const u = R.undo[R.undo.length - 1]; return u ? h("button",
 function flash(t) { R.flash = t; render(); setTimeout(() => { if (R.flash === t) { R.flash = ""; render(); } }, 2500); }
 
 /* ---------------- dates ---------------- */
+// v56: the board opens on today's delivery week (next week on Sat/Sun: no weekend deliveries) and hides days before today.
+function homeWeek() { const t = new Date(), m = mondayOf(t); return t.getDay() === 6 || t.getDay() === 0 ? addDays(m, 7) : m; }
+const todayIso = () => iso(new Date());
+// Days shown on the board for R.week: Mon–Fri, minus days before today unless "Show past days" is on.
+function boardDays() { const t = todayIso(); return [0, 1, 2, 3, 4].map(i => iso(addDays(R.week, i))).filter(d => R.past || d >= t); }
 function mondayOf(d) { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; }
 function addDays(d, n) { const x = new Date(d); x.setDate(x.getDate() + n); return x; }
 const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -238,16 +259,18 @@ function render() {
 
 /* ---------------- the week board ---------------- */
 function boardView() {
-  const today = iso(new Date()), thisWeek = iso(R.week) === iso(mondayOf(new Date()));
-  const days = [0, 1, 2, 3, 4].map(i => iso(addDays(R.week, i)));
-  const cols = [column("", "Unscheduled", R.stops.filter(s => !s.day).sort(byCreated), false),
+  const today = todayIso(), home = homeWeek(), thisWeek = iso(R.week) === iso(home), atStart = !R.past && R.week <= home;
+  const days = boardDays(), hidden = R.past ? 0 : R.stops.filter(s => s.day && s.day < today).length;
+  const cols = [column("", "Unscheduled (TBD)", R.stops.filter(s => !s.day).sort(byCreated), false, "unsched"),
     ...days.map(d => column(d, dayLabel(d), dayStops(d).sort((a, b) => String(a.truck || "~").localeCompare(String(b.truck || "~")) || byOrder(a, b)), d === today))];
   return h("div", null,
     h("div", { class: "rbar" },
-      h("button", { class: "small", "aria-label": "Previous week", onclick: () => { R.week = addDays(R.week, -7); render(); } }, "‹"),
+      h("button", { class: "small", "aria-label": "Previous week", disabled: atStart, title: atStart ? "Past days are hidden" : "", onclick: () => { R.week = addDays(R.week, -7); render(); } }, "‹"),
       h("span", { class: "wk" }, "Week of " + R.week.toLocaleDateString(undefined, { month: "short", day: "numeric" })),
       h("button", { class: "small", "aria-label": "Next week", onclick: () => { R.week = addDays(R.week, 7); render(); } }, "›"),
-      thisWeek ? null : h("button", { class: "small ghost", onclick: () => { R.week = mondayOf(new Date()); render(); } }, "This week"),
+      thisWeek ? null : h("button", { class: "small ghost", onclick: () => { R.week = homeWeek(); render(); } }, "This week"),
+      R.past ? h("button", { class: "small ghost", onclick: () => { R.past = false; if (R.week < homeWeek()) R.week = homeWeek(); render(); } }, "Hide past days")
+        : hidden ? h("button", { class: "small ghost", title: "Past days are hidden. They're still saved (sent flags, history).", onclick: () => { R.past = true; render(); } }, `Show past days (${hidden})`) : null,
       undoBtn(),
       h("span", { style: { flex: "1" } }),
       h("button", { class: "small", onclick: editStart }, R.start ? "Trucks leave from " + R.start.name : "Set where trucks leave from"),
@@ -257,16 +280,17 @@ function boardView() {
       h("button", { class: "small", onclick: () => openPlan("") }, "Plan routes"),
       h("button", { class: "small primary", onclick: openAdd }, "Add invoices")),
     R.stops.length ? null : h("div", { class: "card empty" }, "No invoices yet. Click Add invoices and choose the Apex invoice PDFs, or paste an email."),
-    h("div", { class: "cols", style: { gridTemplateColumns: `repeat(${cols.length}, minmax(200px, 1fr))` } }, cols));
+    h("div", { class: "cols", style: { gridTemplateColumns: `repeat(${cols.length}, minmax(200px, 1fr))` } }, cols),
+    days.length ? null : h("div", { class: "card empty" }, "No delivery days left this week. Use › for next week."));
 }
-function column(day, label, list, today) {
-  const el = h("div", { class: "col" + (today ? " today" : ""),
+function column(day, label, list, today, cls = "") {
+  const el = h("div", { class: "col" + (today ? " today" : "") + (cls ? " " + cls : ""),
       ondragover: e => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; el.classList.add("over"); },
       ondragleave: e => { if (!el.contains(e.relatedTarget)) el.classList.remove("over"); },
       ondrop: e => { e.preventDefault(); el.classList.remove("over"); const id = e.dataTransfer.getData("text/plain"); if (id) moveTo(id, day); } },
-    h("div", { class: "colh" }, h("b", null, label), h("span", { class: "meta" }, list.length ? String(visits(list).length) : "")),
+    h("div", { class: "colh" }, h("b", null, label, today ? " · Today" : ""), h("span", { class: "meta" }, list.length ? String(visits(list).length) : "")),
     visits(list).map(card),
-    list.length ? null : h("div", { class: "meta hint" }, day ? "Drag invoices here" : "Nothing waiting"),
+    list.length ? null : h("div", { class: "meta hint" }, day ? (matchMedia("(max-width:720px)").matches ? "No invoices" : "Drag invoices here") : "Nothing waiting"),
     day && list.length ? h("button", { class: "small", onclick: () => openDay(day) }, "Map and stop order") : null);
   return el;
 }
@@ -301,7 +325,7 @@ function xBtn(g) {
 }
 // Remove all (v45): every card not yet sent to a truck, either this week's board (Unscheduled + Mon–Fri) or every week. Undo puts them back.
 function openRemoveAll() {
-  const days = new Set([0, 1, 2, 3, 4].map(i => iso(addDays(R.week, i))));
+  const days = new Set(boardDays());
   const week = R.stops.filter(s => !s.sentRunId && (!s.day || days.has(s.day))), all = R.stops.filter(s => !s.sentRunId);
   const sent = R.stops.length - all.length, msg = h("div", { class: "err" });
   const opt = (label, list) => {

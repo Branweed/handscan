@@ -15,7 +15,7 @@ async function paste(r,h){await r.locator('dialog textarea').evaluate((el,h)=>{c
 (async()=>{const b=await chromium.launch();const ctx=await b.newContext();const log=[];await C.wire(ctx,log);
 const r=await ctx.newPage();C.watch(r,'routes',log);
 await r.goto(C.BASE+'admin.html');await r.waitForTimeout(1200);
-await r.goto(C.BASE+'routes.html');await r.waitForTimeout(1500);
+await r.goto(C.BASE+'routes.html?past=1');await r.waitForTimeout(1500);
 await r.click('button:has-text("Add from sheet")');await paste(r,html(76,12));
 console.log('INFO:',await r.locator('dialog .meta').nth(1).innerText());
 console.log('ROWS:',await r.locator('dialog .draft').count(),'| chips:',(await r.locator('dialog .draft .chips').allInnerTexts()).join(' / '));

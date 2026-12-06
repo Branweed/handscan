@@ -2,7 +2,7 @@
 const {chromium}=require('playwright');const C=require('./common');const KEY="manifest-check-demo:v4";
 (async()=>{const b=await chromium.launch();const ctx=await b.newContext();const log=[];await C.wire(ctx,log);
 const r=await ctx.newPage();C.watch(r,'routes',log);
-await r.goto(C.BASE+'admin.html');await r.waitForTimeout(1200);await r.goto(C.BASE+'routes.html');await r.waitForTimeout(1500);
+await r.goto(C.BASE+'admin.html');await r.waitForTimeout(1200);await r.goto(C.BASE+'routes.html?past=1');await r.waitForTimeout(1500);
 // make a twin LV invoice of the first dated stop
 const name=await r.evaluate(k=>{const d=JSON.parse(localStorage.getItem(k));const st=d.routes.stops;const [id,s]=Object.entries(st).find(([,s])=>s.day&&s.truck);
  s.origin="FR";s.cases=40;s.invoiceNo="18515";st.rTwin={...s,origin:"LV",cases:12,invoiceNo:"18516",createdAt:s.createdAt+1};localStorage.setItem(k,JSON.stringify(d));return s.name;},KEY);

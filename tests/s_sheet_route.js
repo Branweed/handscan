@@ -2,7 +2,7 @@
 const {chromium}=require('playwright');const C=require('./common');
 (async()=>{const b=await chromium.launch();const ctx=await b.newContext({acceptDownloads:true});const log=[];await C.wire(ctx,log);
 const r=await ctx.newPage();C.watch(r,'routes',log);
-await r.goto(C.BASE+'admin.html');await r.waitForTimeout(1200);await r.goto(C.BASE+'routes.html');await r.waitForTimeout(1500);
+await r.goto(C.BASE+'admin.html');await r.waitForTimeout(1200);await r.goto(C.BASE+'routes.html?past=1');await r.waitForTimeout(1500);
 await r.locator('button:has-text("Map and stop order")').first().click();await r.waitForTimeout(800);
 await r.click('button:has-text("Route sheet")');await r.waitForTimeout(1500);
 const t=await r.locator('.sheet').innerText();console.log(t.replace(/\n/g,' | ').slice(0,900));
