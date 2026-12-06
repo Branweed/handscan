@@ -19,6 +19,12 @@ Repo is public: no passwords, driver names or employee IDs here.
 - Load check at the dock (Done loading; office sees X of Y loaded). Delivery scans: Match / Wrong stop / Not on manifest / Already scanned. Offline scanning, syncs later, CSV export.
 - Office → Trucks & phones: Drivers (add/remove/add back; new names on an uploaded manifest are added as soon as the files are read, and the review page says who), Trucks (add/edit/remove, removed copies in `trucks/_removed`), Office admins (add/remove/change password).
 
+## v58 (Dec 6): planner by area + Apex notes per location
+- **Plan routes** (`planRoutes` in shared.js) no longer packs stops onto the fewest vans (demo had one BW day New Bedford→Plymouth→Brockton→Quincy→Worcester, 215 mi). Now: estimate vans needed (work ÷ 55% of a day), sweep stops by direction from Fall River into that many slices, seed each with its farthest stop on its own truck-day (earliest day first), cheapest insertion with day cost = minutes + 0.002·minutes² + 30 for using a van + 2× past an hour before back-by, then move stops between vans while cheaper, then 2-opt. Demo: longest day back ~1pm (was 3:33p), Cape/New Bedford together. Plan grid checkboxes all 22px.
+- **Apex reader** (`parseRecv(text, town, towns)`, `sectionOf`): notes listing several locations of a chain are cut to this store's town section (only at headings: "Worcester:", "Receiving - Hudson", ALL CAPS, "Dudley/Taunton/Lynn" groups). `mode: other` (town not named) → `otherOnly`. New fields: `brkFrom/brkTo` (lunch: "cannot arrive 12–1", "9–12; 1–4"; planner waits, `fmtWindow` adds "(not 12–1p)"), `noMonthEnd` (last N days of month: `receivesOn` false), `appt` ("Appointment only", "Book in Calendly/their portal", "48 h notice": 📅 chip, office info only). Fixed "M-Thurs" (was Thu only), "No deliveries on Tues", "Mon Wed, Thurs, Fri". Cards: "⚠ Check hours" chip from `recvCheck`. Tests in `tests/recv.mjs`.
+- **WAITING ON BRANDON: save the re-read.** Dry run on the live data (Dec 6): 152 of 456 untouched stores change (e.g. AMP Salem lost Fitchburg's "no Fridays", Patriot Care month-end + 48 h appointments, Greatest Hits Dudley no Tues, Mass Alt Care/CNA lunch breaks, 49 stores get 📅 appointment flags, 46 get ⚠ Check hours). 10 stores hand-edited are skipped. The save (152 Firestore writes) was blocked pending his OK: when he says go, run `tests/apex_reread.js` in a signed-in Route Board tab (Claude in Chrome): first rebuild `hs-untouched` with v57's parseRecv (`git show 86f4b4b~1:shared.js`, or it may still be in his Chrome's localStorage), dry run, then save. Backup goes to localStorage `hs-recv-backup-v58`.
+- Not done: driver-facing Apex "Delivery Instructions"/gate codes into `driverNote` (would help drivers; ask Brandon). Then the live Doc sync (NEXT below).
+
 ## Route Board (routes.html)
 - Office page for Brian, linked from the Office tabs ("Route Board"). Same admin sign-in; not a phone page.
 - Add invoices: Apex invoice PDFs (read by `parseManifestFile`, then `readInvoice` in routes.html for Buyer/Ship To/License/Invoice #/Delivery date), pasted email text, .eml, or by hand. Review before adding.
@@ -49,7 +55,7 @@ Repo is public: no passwords, driver names or employee IDs here.
 - Not testable here; syntax-checked only. Goal: a tag through plastic in 1–2 s. Brandon timed v31 at ~3 s or more, depending on angle and focus; the Pickup Board scanner (visual-shopping-list `app.js`, plain `det.detect(video)` at 720p, 4 retail formats) felt much faster, so v35 borrows that. If still slow, next ideas: 720p instead of 1080p for the untouched frames, drop Code 39, skip the contrast pass on phones where `bcs-favor` is full.
 
 ## Publishing
-- Edit, bump `VERSION` in `sw.js` (now `manifest-check-v57`), push. Rule changes also go in the Firebase console.
+- Edit, bump `VERSION` in `sw.js` (now `manifest-check-v58`), push. Rule changes also go in the Firebase console.
 - Demo mode: apiKey starting with "PASTE" in `shared.js`.
 - Claude can't type passwords or create accounts.
 
