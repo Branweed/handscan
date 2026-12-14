@@ -20,7 +20,7 @@ await r.locator('body').click({position:{x:5,y:5}});await r.keyboard.press('Cont
 if(Object.keys(await st()).length!==n0)console.log('FAIL ctrl+z');
 // Remove all
 const sentN=Object.values(s0).filter(s=>s.sentRunId).length;
-await r.click('button:has-text("Remove all")');await r.waitForTimeout(300);
+await r.click('details.more>summary');await r.click('.more button:has-text("Remove all")');await r.waitForTimeout(300);
 console.log('DIALOG:',(await r.locator('dialog').innerText()).replace(/\n/g,' | '));
 const btn=r.locator('dialog .card').last().locator('button');await btn.click();await btn.click();await r.waitForTimeout(800);if(await r.locator('dialog[open]').count())console.log('FAIL remove all dialog still open');
 const left=Object.values(await st());console.log('AFTER REMOVE ALL',left.length,'sent',sentN);

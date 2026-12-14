@@ -19,6 +19,13 @@ Repo is public: no passwords, driver names or employee IDs here.
 - Load check at the dock (Done loading; office sees X of Y loaded). Delivery scans: Match / Wrong stop / Not on manifest / Already scanned. Offline scanning, syncs later, CSV export.
 - Office → Trucks & phones: Drivers (add/remove/add back; new names on an uploaded manifest are added as soon as the files are read, and the review page says who), Trucks (add/edit/remove, removed copies in `trucks/_removed`), Office admins (add/remove/change password).
 
+## v60 (Dec 14): compact board, trucks in sections
+- Brandon: board was clunky; after adding the Open Invoices and Plan routes, W99 showed under BW. Now each day column = one section per truck in `OUR_VANS` order (W99, BW, WW; `truckRank`, also day-view tabs and truck lists), grey header (truck, crew, stop count, placeholders) and a thick line between trucks (`truckSections`, `.tsec`/`.tsech`). Cards under a truck have no truck chip.
+- Cards: sheet name (`shortName` = `sheetName` || Apex name; full name in tooltip), town on the title row, one chip per invoice ("MIP 18630 · 40", click = edit that invoice, `invChip`), "N cases". No "2 orders, one stop" / "Invoice …" rows.
+- Retail drop stores fold into one dashed "🏪 Retail drop · WW 8/8 in · 4 stops" card on the retail truck's section (`retailGroup`, `inRetail`); click to open (stays open until reload).
+- Toolbar: Trucks leave from / Remove a paste / Remove all moved under "More ▾". Empty Unscheduled column is 110px wide.
+- Tests updated (s_combine, s_remove, s_undo, s_weeksheet); all 20 pass.
+
 ## v59 (Dec 11): week sheet like the Doc + schedule PDF upload + standing retail drops
 - Built in a claude.ai chat without push access: Brandon uploads shared.js, routes.html, sw.js, tests/s_weeksheet.js, tests/run.sh, HANDOFF.md on GitHub.
 - **Week sheet** (board button, `R.view = "week"`, `weekView`/`truckBlock`/`weekCell` in routes.html): Mon–Thu columns, Friday row (one cell per truck, `DOC_TRUCKS` order: Mon W99/WW, Tue–Thu W99/BW, Fri BW/WW) + "Not yet scheduled" cell. Lines blue (MIP) / green (Flower) / pink "pull 1x N"; per truck MIP pass then Flower pass then bulk, like Brian. Click a line = edit. Print (landscape).

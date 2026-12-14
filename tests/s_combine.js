@@ -9,9 +9,9 @@ const name=await r.evaluate(k=>{const d=JSON.parse(localStorage.getItem(k));cons
 await r.reload();await r.waitForTimeout(1500);
 const cards=r.locator('.rcard',{hasText:name});console.log('CARDS',await cards.count());if(await cards.count()!==1)console.log('FAIL not combined');
 const txt=(await cards.first().innerText()).replace(/\n/g,' | ');console.log('CARD:',txt);
-if(!/MIP.*18515.*40 cases/.test(txt)||!/Flower.*18516.*12 cases/.test(txt)||!/52 cases total/.test(txt))console.log('FAIL card lines');
+if(!/MIP 18515 · 40/.test(txt)||!/Flower 18516 · 12/.test(txt)||!/52 cases/.test(txt))console.log('FAIL card lines');
 // click LV line opens that invoice
-await cards.first().locator('.oline',{hasText:'Flower'}).click();await r.waitForTimeout(300);
+await cards.first().locator('.ichip',{hasText:'Flower'}).click();await r.waitForTimeout(300);
 const inv=await r.locator('dialog[open] input').evaluateAll(es=>es.map(e=>e.value));if(!inv.includes('18516'))console.log('FAIL line edit opens wrong invoice');
 await r.keyboard.press('Escape');await r.waitForTimeout(200);if(await r.locator('dialog[open]').count())await r.click('dialog[open] button:has-text("Cancel")');
 // day view: one stop row with both lines

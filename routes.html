@@ -37,10 +37,15 @@ body.board main{max-width:1600px}
 .colh{display:flex;justify-content:space-between;align-items:baseline;gap:6px;padding:2px 4px 2px}
 .colh b{font-size:15px}
 .hint{text-align:center;padding:18px 4px;font-size:13px}
-.rcard{background:var(--field);border:1px solid var(--line);border-radius:12px;padding:9px 11px;cursor:grab;display:flex;flex-direction:column;gap:2px}
+.rcard{background:var(--field);border:1px solid var(--line);border-radius:12px;padding:7px 10px;cursor:grab;display:flex;flex-direction:column;gap:2px}
 .rcard:hover,.rcard:focus-visible{border-color:var(--primary);outline:none}
 .rcard.dragging{opacity:.4}
-.rtop{display:flex;align-items:flex-start;gap:6px}.rtop b{flex:1}
+.rtop{display:flex;align-items:baseline;gap:6px}.rtop b{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.rtop .town{white-space:nowrap}
+.ichip{font-size:11.5px;font-weight:700;border-radius:6px;padding:1px 6px;cursor:pointer;color:#fff}.ichip.mip{background:#1f5fbf}.ichip.flower{background:#2e7d32}.ichip:not(.mip):not(.flower){background:#777}.ichip:hover{filter:brightness(1.15)}
+.tsec{display:flex;flex-direction:column;gap:6px}.tsec+.tsec{border-top:3px solid var(--line);padding-top:8px;margin-top:4px}
+.tsech{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;background:var(--soft,#eef4f0);border-radius:8px;padding:3px 8px}.tsech b{font-size:14.5px}.tsech .tcount{margin-left:auto;white-space:nowrap}.tsech>.meta:not(.tcount){overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1 1 0}.tsech{flex-wrap:nowrap}
+.rgroup{border:1px dashed var(--line);border-radius:12px;padding:6px 8px;display:flex;flex-direction:column;gap:6px}.rgroup>summary{cursor:pointer;list-style:none;font-size:14px}.rgroup>summary::-webkit-details-marker{display:none}.rgroup>summary::before{content:'▸ ';color:var(--muted,#888)}.rgroup[open]>summary::before{content:'▾ '}.rgroup[open]{display:flex}.rgroup>.rcard{margin-top:6px}
+.more{position:relative}.more>summary{list-style:none;cursor:pointer;border:1px solid var(--line);border-radius:10px;padding:6px 12px;font-weight:600;font-size:14px}.more>summary::-webkit-details-marker{display:none}.more .menu{position:absolute;right:0;top:110%;z-index:20;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:6px;display:flex;flex-direction:column;gap:6px;box-shadow:0 6px 20px rgba(0,0,0,.15);min-width:220px}
 .rcard .x{border:0;background:none;padding:0 4px;font-size:13px;line-height:1.4;color:var(--muted,#888);cursor:pointer;min-height:0}
 .rcard .x:hover{color:#c62828}.rcard .x.sure{color:#fff;background:#c62828;border-radius:6px;padding:0 6px}
 .rcard b{font-size:14.5px;line-height:1.25}
@@ -130,7 +135,7 @@ pre.raw{white-space:pre-wrap;font-size:12px;max-height:240px;overflow:auto;backg
 <main id="app"><div class="empty">Loading…</div></main>
 <dialog id="dlg"></dialog>
 <script type="module">
-import { kindOf, h, swap, uid, friendlyError, ORIGINS, buyerKey, fmtDate, DAY_SHORT, fmtWindow, recvDaysText, receivesOn, personKey, sheetGrid, parseSheet, normName, suggestBuyers, plannedTruck, vanRunsOn, isRetail, loadRoadTimes, roadMissing, roadMin, roadRoute, fmtStep, fmtDist, gpxOf, kmlOf, fmtClock, routeTimes, planRoutes, planCfg, PLAN_DEFAULTS, hhmm, clockOf, scheduleGrid, retailDrop, fillRetail, retailStoreOf, isOffDay } from "./shared.js";
+import { kindOf, h, swap, uid, friendlyError, ORIGINS, buyerKey, fmtDate, DAY_SHORT, fmtWindow, recvDaysText, receivesOn, personKey, sheetGrid, parseSheet, normName, suggestBuyers, plannedTruck, vanRunsOn, isRetail, loadRoadTimes, roadMissing, roadMin, roadRoute, fmtStep, fmtDist, gpxOf, kmlOf, fmtClock, routeTimes, planRoutes, planCfg, PLAN_DEFAULTS, hhmm, clockOf, scheduleGrid, retailDrop, fillRetail, retailStoreOf, isOffDay, OUR_VANS } from "./shared.js";
 import { createStore } from "./store.js";
 import * as P from "./manifest-parser.js";
 
@@ -282,7 +287,7 @@ function boardView() {
   const today = todayIso(), home = homeWeek(), thisWeek = iso(R.week) === iso(home), atStart = !R.past && R.week <= home;
   const days = boardDays(), hidden = R.past ? 0 : R.stops.filter(s => s.day && s.day < today).length;
   const cols = [column("", "Unscheduled (TBD)", R.stops.filter(s => !s.day).sort(byCreated), false, "unsched"),
-    ...days.map(d => column(d, dayLabel(d), dayStops(d).sort((a, b) => String(a.truck || "~").localeCompare(String(b.truck || "~")) || byOrder(a, b)), d === today))];
+    ...days.map(d => column(d, dayLabel(d), dayStops(d).sort((a, b) => truckRank(a.truck) - truckRank(b.truck) || String(a.truck || "~").localeCompare(String(b.truck || "~")) || byOrder(a, b)), d === today))];
   return h("div", null,
     h("div", { class: "rbar" },
       h("button", { class: "small", "aria-label": "Previous week", disabled: atStart, title: atStart ? "Past days are hidden" : "", onclick: () => { R.week = addDays(R.week, -7); render(); } }, "‹"),
@@ -293,15 +298,17 @@ function boardView() {
         : hidden ? h("button", { class: "small ghost", title: "Past days are hidden. They're still saved (sent flags, history).", onclick: () => { R.past = true; render(); } }, `Show past days (${hidden})`) : null,
       undoBtn(),
       h("span", { style: { flex: "1" } }),
-      h("button", { class: "small", onclick: editStart }, R.start ? "Trucks leave from " + R.start.name : "Set where trucks leave from"),
       h("button", { class: "small", onclick: openSheet }, "Add from sheet"),
       h("button", { class: "small", title: "The week laid out like the transport Doc, with the standing retail drops", onclick: () => { R.view = "week"; render(); scrollTo(0, 0); } }, "Week sheet"),
-      R.stops.some(s => s.pasteId || "bulk" in s) ? h("button", { class: "small", onclick: openPastes }, "Remove a paste") : null,
-      R.stops.some(s => !s.sentRunId) ? h("button", { class: "small", onclick: openRemoveAll }, "Remove all") : null,
       h("button", { class: "small", onclick: () => openPlan("") }, "Plan routes"),
-      h("button", { class: "small primary", onclick: openAdd }, "Add invoices")),
+      h("button", { class: "small primary", onclick: openAdd }, "Add invoices"),
+      // v60: rarely used buttons tucked into More
+      h("details", { class: "more" }, h("summary", { class: "small" }, "More ▾"), h("div", { class: "menu" },
+        h("button", { class: "small", onclick: editStart }, R.start ? "Trucks leave from " + R.start.name : "Set where trucks leave from"),
+        R.stops.some(s => s.pasteId || "bulk" in s) ? h("button", { class: "small", onclick: openPastes }, "Remove a paste") : null,
+        R.stops.some(s => !s.sentRunId) ? h("button", { class: "small", onclick: openRemoveAll }, "Remove all") : null))),
     R.stops.length ? null : h("div", { class: "card empty" }, "No invoices yet. Click Add invoices and choose the Apex invoice PDFs, or paste an email."),
-    h("div", { class: "cols", style: { gridTemplateColumns: `repeat(${cols.length}, minmax(200px, 1fr))` } }, cols),
+    h("div", { class: "cols", style: { gridTemplateColumns: (R.stops.some(s => !s.day) ? "minmax(190px, 1fr) " : "110px ") + `repeat(${cols.length - 1}, minmax(190px, 1fr))` } }, cols),
     days.length ? null : h("div", { class: "card empty" }, "No delivery days left this week. Use › for next week."));
 }
 // Truck-days named on the transport sheet (crew + placeholder stops), saved by Add from sheet even before any invoice exists.
@@ -315,6 +322,26 @@ function retailInfo(day) {
   const f = fillRetail(r, truckStops(day, r.truck)), open = f.lines.filter(l => !l.stop);
   return { r, f, have: f.lines.length - open.length, open };
 }
+// v60: trucks always in this order on a day (W99 on top), then any other code, then "No truck yet" last.
+const truckRank = t => { const i = OUR_VANS.indexOf(String(t || "").toUpperCase()); return i >= 0 ? i : t ? 50 : 99; };
+// v60: a day column = one section per truck: header (truck, crew, placeholders), its retail drop folded up, its stops.
+function truckSections(day, list) {
+  if (dayOff(day)) return h("div", { class: "slots" }, h("div", { class: "meta" }, h("b", null, "No Deliveries")));
+  const ri = retailInfo(day), slots = daySlots(day), trucks = [...new Set([...slots.map(x => x.truck), ...(ri ? [ri.r.truck] : []), ...list.map(s => s.truck || "")])]
+    .sort((a, b) => truckRank(a) - truckRank(b) || String(a).localeCompare(String(b)));
+  return trucks.map(t => {
+    const sl = slots.find(x => x.truck === t), mine = list.filter(s => (s.truck || "") === t), rt = ri && ri.r.truck === t;
+    if (!mine.length && !sl && !(rt && list.length)) return null;   // a retail-only template day with nothing yet: no empty WW box
+    const hd = sl ? (sl.holds || []).filter(x => !(rt && retailStoreOf({ name: x }))) : [];
+    return h("div", { class: "tsec" },
+      h("div", { class: "tsech", title: hd.length ? "On the sheet without an invoice yet: " + hd.join(", ") : "" },
+        h("b", null, t || "No truck yet"), sl && (sl.crew || []).length ? h("span", { class: "meta" }, sl.crew.join(" & ")) : null,
+        h("span", { class: "meta tcount" }, [mine.length ? visits(mine).length + (visits(mine).length > 1 ? " stops" : " stop") : "", hd.length ? hd.length + " placeholder" + (hd.length > 1 ? "s" : "") : ""].filter(Boolean).join(" · "))),
+      rt && !ri.have ? h("div", { class: "meta retailln", title: "Waiting on all retail invoices" }, `🏪 Retail drop · 0/${ri.f.lines.length} in`) : null,
+      rt ? retailGroup(day, mine) : null,
+      visits(rt ? mine.filter(s => !inRetail(day, s)) : mine).map(g => card(g, true)));
+  });
+}
 function slotLines(day) {
   if (dayOff(day)) return h("div", { class: "slots" }, h("div", { class: "meta" }, h("b", null, "No Deliveries")));
   const sl = daySlots(day), ri = retailInfo(day);
@@ -322,7 +349,7 @@ function slotLines(day) {
   const holdsOf = x => (x.holds || []).filter(t => !(ri && x.truck === ri.r.truck && retailStoreOf({ name: t })));   // retail placeholders show in the retail line
   return h("div", { class: "slots" }, sl.map(x => { const hd = holdsOf(x); return h("div", { class: "meta", title: hd.length ? "On the sheet without an invoice yet: " + hd.join(", ") : "" },
       h("b", null, x.truck), (x.crew || []).length ? ": " + x.crew.join(" & ") : "", hd.length ? ` · ${hd.length} placeholder${hd.length > 1 ? "s" : ""}` : ""); }),
-    ri ? h("div", { class: "meta retailln", title: ri.open.length ? "Waiting on: " + ri.open.map(l => l.store + (l.bulk ? " bulk" : " (" + kindOf(l.origin).label + ")")).join(", ") : "All retail invoices are in" },
+    ri && !ri.have ? h("div", { class: "meta retailln", title: ri.open.length ? "Waiting on: " + ri.open.map(l => l.store + (l.bulk ? " bulk" : " (" + kindOf(l.origin).label + ")")).join(", ") : "All retail invoices are in" },
       h("b", null, "🏪 Retail drop · " + ri.r.truck), ` · ${ri.have} of ${ri.f.lines.length} invoices in`) : null);
 }
 function column(day, label, list, today, cls = "") {
@@ -331,13 +358,28 @@ function column(day, label, list, today, cls = "") {
       ondragleave: e => { if (!el.contains(e.relatedTarget)) el.classList.remove("over"); },
       ondrop: e => { e.preventDefault(); el.classList.remove("over"); const id = e.dataTransfer.getData("text/plain"); if (id) moveTo(id, day); } },
     h("div", { class: "colh" }, h("b", null, label, today ? " · Today" : ""), h("span", { class: "meta" }, list.length ? String(visits(list).length) : "")),
-    day ? slotLines(day) : null,
-    visits(list).map(card),
+    day ? truckSections(day, list) : visits(list).map(card),
     list.length ? null : h("div", { class: "meta hint" }, day ? (matchMedia("(max-width:720px)").matches ? "No invoices" : "Drag invoices here") : "Nothing waiting"),
     day && list.length ? h("button", { class: "small", onclick: () => openDay(day) }, "Map and stop order") : null);
   return el;
 }
-function card(g) {
+// v60: the standing retail drop's stores (Seekonk, Fall River AU, New Bedford, Fall River MED on that day's retail truck) fold into
+// one card; click it to open the store cards. Open ones stay open until reload.
+function inRetail(day, s) { const ri = day && retailInfo(day); return !!(ri && (s.truck || "") === ri.r.truck && retailStoreOf(s)); }
+function retailGroup(day, list) {
+  const ri = day && retailInfo(day), mine = list.filter(s => inRetail(day, s)); if (!ri || !mine.length) return null;
+  R.openRetail ||= new Set();
+  const d = h("details", { class: "rgroup", open: R.openRetail.has(day), ontoggle: () => d.open ? R.openRetail.add(day) : R.openRetail.delete(day) },
+    h("summary", { title: ri.open.length ? "Waiting on: " + ri.open.map(l => l.store + (l.bulk ? " bulk" : " (" + kindOf(l.origin).label + ")")).join(", ") : "All retail invoices are in" },
+      h("b", null, "🏪 Retail drop · " + ri.r.truck), h("span", { class: "meta" }, ` ${ri.have}/${ri.f.lines.length} in · ${visits(mine).length} stops`)),
+    visits(mine).map(g => card(g, true)));
+  return d;
+}
+// v60: short name from the transport sheet ("Holyoke Smokes") on the card; the full Apex name is in the tooltip.
+const shortName = s => s.sheetName || nameOf(s);
+const invChip = x => h("span", { class: "ichip " + kindOf(x.origin).cls, title: "Click to edit this invoice" + (x.sentRunId ? " · ✓ Sent" : ""),
+  onclick: e => { e.stopPropagation(); editStop(x.id); } }, (x.origin ? kindOf(x.origin).label + " " : "") + (x.invoiceNo || "no #") + (x.cases ? " · " + x.cases : "") + (x.sentRunId ? " ✓" : ""));
+function card(g, inTruck = false) {   // inTruck: under a truck heading, so no truck chip
   if (!Array.isArray(g)) g = [g];
   const s = g[0], multi = g.length > 1, unsent = g.filter(x => !x.sentRunId), total = casesOf(g);
   const note = noteOf(s), el = h("div", { class: "rcard " + kindCls(g), draggable: "true", tabindex: "0", role: "button", title: "Drag to a day, or click to edit",
@@ -345,11 +387,8 @@ function card(g) {
       ondragend: () => el.classList.remove("dragging"),
       onclick: () => editStop(s.id),
       onkeydown: e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); editStop(s.id); } } },
-    h("div", { class: "rtop" }, h("b", null, multi ? null : kindBadge(s.origin), nameOf(s)), unsent.length ? xBtn(unsent) : null),
-    multi ? h("span", { class: "meta" }, [cityOf(addrOf(s)), `${g.length} orders, one stop`, total ? total + " cases total" : ""].filter(Boolean).join(" · ")) :
-      h("span", { class: "meta" }, [cityOf(addrOf(s)), s.invoiceNo ? "Invoice " + s.invoiceNo : "", s.cases ? s.cases + " cases" : "", s.status || ""].filter(Boolean).join(" · ")),
-    multi ? orderLines(g) : null,
-    h("span", { class: "chips" }, multi ? null : sentChip(s), s.truck ? chip(s.truck) : null, note ? h("span", { class: "chip note", title: note }, clip(note, 28)) : null, prefChips(s, false), placeChip(s)));
+    h("div", { class: "rtop" }, h("b", { title: nameOf(s) }, shortName(s)), h("span", { class: "meta town" }, cityOf(addrOf(s))), unsent.length ? xBtn(unsent) : null),
+    h("span", { class: "chips" }, g.map(invChip), total ? chip(total + " cases") : null, multi ? null : (s.status ? chip(s.status) : null), multi ? null : sentChip(s), s.truck && !inTruck ? chip(s.truck) : null, note ? h("span", { class: "chip note", title: note }, clip(note, 28)) : null, prefChips(s, false), placeChip(s)));
   return el;
 }
 // ✕ on a card: first click asks "Remove?", a second click within 3 s takes it off the board. Sent cards have no ✕.
@@ -490,7 +529,7 @@ function weekView() {
 }
 function openDay(day) { R.view = "day"; R.day = day; R.truck = null; render(); scrollTo(0, 0); }
 function dayTrucks() {
-  return [...new Set(dayStops(R.day).map(s => s.truck || ""))].sort((a, b) => (a === "") - (b === "") || a.localeCompare(b, undefined, { numeric: true }));
+  return [...new Set(dayStops(R.day).map(s => s.truck || ""))].sort((a, b) => truckRank(a) - truckRank(b) || a.localeCompare(b, undefined, { numeric: true }));
 }
 function currentList() {
   const trucks = dayTrucks();
@@ -1029,7 +1068,7 @@ const planStop = s => { const b = buyerOf(s); return { id: s.id, lat: b.lat, lng
 // One planner stop per combined stop: parts keep each invoice's cases and FR/LV so loading times stay right.
 const visitStop = g => g.length > 1 ? { ...planStop(g[0]), ids: g.map(x => x.id), cases: casesOf(g) || null, origin: g.some(x => (x.origin || "FR") === "FR") ? "FR" : "LV",
   retail: g.every(x => planStop(x).retail), parts: g.map(x => ({ cases: x.cases, origin: x.origin || "FR" })) } : { ...planStop(g[0]), ids: [g[0].id] };
-const truckCodes = () => [...new Set([...R.trucks, ...R.stops.map(s => s.truck)].filter(Boolean).filter(plannedTruck))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+const truckCodes = () => [...new Set([...R.trucks, ...R.stops.map(s => s.truck)].filter(Boolean).filter(plannedTruck))].sort((a, b) => truckRank(a) - truckRank(b) || a.localeCompare(b, undefined, { numeric: true }));
 const crewOf = (day, truck) => { const c = [...new Set(truckStops(day, truck).flatMap(s => s.crew || []))]; const sl = ((R.slots || {})[day] || {})[truck];
   return c.length ? c : sl && (sl.crew || []).length ? sl.crew : (R.truckCrew[truck] || []); };
 const tclock = m => fmtClock(clockOf(m));
