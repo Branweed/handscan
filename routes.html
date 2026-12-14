@@ -102,6 +102,22 @@ pre.raw{white-space:pre-wrap;font-size:12px;max-height:240px;overflow:auto;backg
 .stbl td.n{font-weight:700;width:24px}
 .dirs h3{font-size:15px;margin:14px 0 4px;text-transform:none;letter-spacing:0;color:inherit}
 .dirs ol{margin:0 0 6px 20px;padding:0;font-size:13.5px}
+/* week sheet (v59): like the transport Doc */
+.wtbl{width:100%;border-collapse:collapse;background:#fff;color:#111;font:13px/1.35 Arial,Helvetica,sans-serif;table-layout:fixed}
+.wtbl th,.wtbl td{border:2px solid #111;vertical-align:top;padding:3px 4px}
+.wtbl th{font-weight:700;text-align:center;padding:2px}
+.wtbl hr{border:0;border-top:1px solid #999;margin:8px 6px}
+.wblock{margin-bottom:6px}.wtruck{text-align:center;font-weight:700;margin:2px 0 3px}
+.wday{background:#fdf3d0}.hl{background:#ffff00;padding:0 2px}.hl.peach{background:#f8cbad}
+.wl{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.wl.click{cursor:pointer}.wl.click:hover .wn{outline:1px solid #555}
+.wn{padding:0 3px}.wn.mip{background:#a4c2f4}.wn.flower{background:#b6d7a8}.wn.other{background:#f8cbad}
+.wn.hold{opacity:.55}
+.wp{background:#ff00ff;color:#fff;font-weight:700;font-style:italic;padding:0 3px;margin-left:4px}
+.woff{text-align:center;font:700 26px/1.2 Arial,sans-serif;color:#b6d7a8;background:#274e13;margin:12px auto;padding:4px 8px;width:fit-content}
+.wempty{min-height:30px}.wtbl td.wun{min-width:180px}
+.slots .retailln b{color:#1f5fbf}
+@media (prefers-color-scheme:dark){.wtbl{color:#111}}
+@media print{@page{size:landscape;margin:8mm}.wsheet .wtbl{font-size:10.5px}.wtbl *{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
 @media print{header.top,.noprint,.banner{display:none!important}body{background:#fff}.sheet{max-width:none}#smap{height:330px;break-inside:avoid}.dirs h3{break-after:avoid}.stbl tr{break-inside:avoid}}
 </style>
 </head>
@@ -114,7 +130,7 @@ pre.raw{white-space:pre-wrap;font-size:12px;max-height:240px;overflow:auto;backg
 <main id="app"><div class="empty">Loading…</div></main>
 <dialog id="dlg"></dialog>
 <script type="module">
-import { kindOf, h, swap, uid, friendlyError, ORIGINS, buyerKey, fmtDate, DAY_SHORT, fmtWindow, recvDaysText, receivesOn, personKey, sheetGrid, parseSheet, normName, suggestBuyers, plannedTruck, vanRunsOn, isRetail, loadRoadTimes, roadMissing, roadMin, roadRoute, fmtStep, fmtDist, gpxOf, kmlOf, fmtClock, routeTimes, planRoutes, planCfg, PLAN_DEFAULTS, hhmm, clockOf } from "./shared.js";
+import { kindOf, h, swap, uid, friendlyError, ORIGINS, buyerKey, fmtDate, DAY_SHORT, fmtWindow, recvDaysText, receivesOn, personKey, sheetGrid, parseSheet, normName, suggestBuyers, plannedTruck, vanRunsOn, isRetail, loadRoadTimes, roadMissing, roadMin, roadRoute, fmtStep, fmtDist, gpxOf, kmlOf, fmtClock, routeTimes, planRoutes, planCfg, PLAN_DEFAULTS, hhmm, clockOf, scheduleGrid, retailDrop, fillRetail, retailStoreOf, isOffDay } from "./shared.js";
 import { createStore } from "./store.js";
 import * as P from "./manifest-parser.js";
 
@@ -256,7 +272,7 @@ function render() {
     R.store.demo ? h("div", { class: "banner" }, "Demo mode: sample invoices, and everything stays in this browser.") : null,
     R.error ? h("div", { class: "banner bad" }, R.error, h("button", { class: "small", onclick: () => { R.error = ""; render(); } }, "OK")) : null,
     R.flash ? h("div", { class: "banner ok" }, R.flash, R.flash.startsWith("Undone") ? null : undoBtn()) : null,
-    R.view === "day" ? dayView() : R.view === "sheet" ? sheetView() : boardView()));
+    R.view === "day" ? dayView() : R.view === "sheet" ? sheetView() : R.view === "week" ? weekView() : boardView()));
   if (R.view === "day") requestAnimationFrame(drawMap);
   if (R.view === "sheet") requestAnimationFrame(drawSheetMap);
 }
@@ -279,6 +295,7 @@ function boardView() {
       h("span", { style: { flex: "1" } }),
       h("button", { class: "small", onclick: editStart }, R.start ? "Trucks leave from " + R.start.name : "Set where trucks leave from"),
       h("button", { class: "small", onclick: openSheet }, "Add from sheet"),
+      h("button", { class: "small", title: "The week laid out like the transport Doc, with the standing retail drops", onclick: () => { R.view = "week"; render(); scrollTo(0, 0); } }, "Week sheet"),
       R.stops.some(s => s.pasteId || "bulk" in s) ? h("button", { class: "small", onclick: openPastes }, "Remove a paste") : null,
       R.stops.some(s => !s.sentRunId) ? h("button", { class: "small", onclick: openRemoveAll }, "Remove all") : null,
       h("button", { class: "small", onclick: () => openPlan("") }, "Plan routes"),
@@ -288,11 +305,25 @@ function boardView() {
     days.length ? null : h("div", { class: "card empty" }, "No delivery days left this week. Use › for next week."));
 }
 // Truck-days named on the transport sheet (crew + placeholder stops), saved by Add from sheet even before any invoice exists.
-const daySlots = day => Object.values((R.slots || {})[day] || {}).filter(x => x && plannedTruck(x.truck));
+const daySlots = day => Object.entries((R.slots || {})[day] || {}).filter(([k, x]) => !k.startsWith("_") && x && typeof x === "object" && plannedTruck(x.truck)).map(([, x]) => x);
+// v59: days the sheet says "No Deliveries" (saved as _off on the day) plus Christmas, New Year's Day and July 4th.
+const offDays = () => new Set(Object.entries(R.slots || {}).filter(([, v]) => v && v._off).map(([d]) => d));
+const dayOff = day => isOffDay(day, offDays());
+// Standing retail drop for the day (Mon WW, Wed BW, Fri WW): how many of its lines have an invoice yet.
+function retailInfo(day) {
+  const r = retailDrop(day, offDays()); if (!r) return null;
+  const f = fillRetail(r, truckStops(day, r.truck)), open = f.lines.filter(l => !l.stop);
+  return { r, f, have: f.lines.length - open.length, open };
+}
 function slotLines(day) {
-  const sl = daySlots(day); if (!sl.length) return null;
-  return h("div", { class: "slots" }, sl.map(x => h("div", { class: "meta", title: x.holds && x.holds.length ? "On the sheet without an invoice yet: " + x.holds.join(", ") : "" },
-    h("b", null, x.truck), (x.crew || []).length ? ": " + x.crew.join(" & ") : "", x.holds && x.holds.length ? ` · ${x.holds.length} placeholder${x.holds.length > 1 ? "s" : ""}` : "")));
+  if (dayOff(day)) return h("div", { class: "slots" }, h("div", { class: "meta" }, h("b", null, "No Deliveries")));
+  const sl = daySlots(day), ri = retailInfo(day);
+  if (!sl.length && !ri) return null;
+  const holdsOf = x => (x.holds || []).filter(t => !(ri && x.truck === ri.r.truck && retailStoreOf({ name: t })));   // retail placeholders show in the retail line
+  return h("div", { class: "slots" }, sl.map(x => { const hd = holdsOf(x); return h("div", { class: "meta", title: hd.length ? "On the sheet without an invoice yet: " + hd.join(", ") : "" },
+      h("b", null, x.truck), (x.crew || []).length ? ": " + x.crew.join(" & ") : "", hd.length ? ` · ${hd.length} placeholder${hd.length > 1 ? "s" : ""}` : ""); }),
+    ri ? h("div", { class: "meta retailln", title: ri.open.length ? "Waiting on: " + ri.open.map(l => l.store + (l.bulk ? " bulk" : " (" + kindOf(l.origin).label + ")")).join(", ") : "All retail invoices are in" },
+      h("b", null, "🏪 Retail drop · " + ri.r.truck), ` · ${ri.have} of ${ri.f.lines.length} invoices in`) : null);
 }
 function column(day, label, list, today, cls = "") {
   const el = h("div", { class: "col" + (today ? " today" : "") + (cls ? " " + cls : ""),
@@ -395,6 +426,68 @@ async function moveTo(ids, day) {
 }
 
 /* ---------------- one day: map and stop order ---------------- */
+/* ---------------- week sheet (v59): the week laid out like the transport Doc ---------------- */
+// Mon–Thu columns, then a Friday row with one cell per truck and a "Not yet scheduled" cell. Each truck block lists its MIP lines
+// (blue) and then its Flower lines (green) the way Brian writes them, with "pull 1x N" in pink. The standing retail drops
+// (Mon WW, Wed BW, Fri WW + bulk) always show; a line with no invoice yet reads "Seekonk pull 1x". Click a line to edit it.
+const TRUCK_LONG = { W99: "W99", BW: "Berry White", WW: "White Widow" };
+const DOC_TRUCKS = { 1: ["W99", "WW"], 2: ["W99", "BW"], 3: ["W99", "BW"], 4: ["W99", "BW"], 5: ["BW", "WW"] };   // the Doc's empty week
+const docDay = d => { const x = fromIso(d); return x.toLocaleDateString("en-US", { weekday: "long" }).toUpperCase() + " " + String(x.getMonth() + 1).padStart(2, "0") + "/" + String(x.getDate()).padStart(2, "0") + "/" + String(x.getFullYear()).slice(2); };
+function weekTrucks(day) {
+  const set = new Set([...daySlots(day).map(x => x.truck), ...dayStops(day).map(s => s.truck).filter(Boolean)]);
+  const r = retailDrop(day, offDays()); if (r) set.add(r.truck);
+  if (!set.size) for (const t of DOC_TRUCKS[fromIso(day).getDay()] || []) set.add(t);
+  const first = [...(DOC_TRUCKS[fromIso(day).getDay()] || []), "W99", "BW", "WW"];   // the Doc's order: Mon W99, WW · Tue–Thu W99, BW · Fri BW, WW
+  return [...new Set(first)].filter(t => set.has(t)).concat([...set].filter(t => !first.includes(t)).sort());
+}
+function weekLine(text, cls, pull, onclick, title) {
+  return h("div", { class: "wl" + (onclick ? " click" : ""), onclick, title: title || "" }, h("span", { class: "wn " + cls }, text), pull ? h("span", { class: "wp" }, pull) : null);
+}
+function stopLine(s) {
+  const pull = [s.cases ? "pull 1x " + s.cases : "", s.status || "", s.sentRunId ? "✓ sent" : ""].filter(Boolean).join(" ");
+  return weekLine(`${s.sheetName || nameOf(s)}${s.bulk && !/\bbulk\b/i.test(s.sheetName || "") ? " bulk" : ""} ${s.invoiceNo || ""}`.trim(), kindOf(s.origin).cls, pull,
+    () => editStop(s.id), [cityOf(addrOf(s)), kindOf(s.origin).label].filter(Boolean).join(" · "));
+}
+function truckBlock(day, truck, withDay) {
+  const st = truckStops(day, truck), ri = retailInfo(day), sl = ((R.slots || {})[day] || {})[truck], crew = crewOf(day, truck);
+  const retail = ri && ri.r.truck === truck ? ri.f : null, used = new Set(retail ? retail.lines.filter(l => l.stop).map(l => l.stop.id) : []);
+  const rest = st.filter(s => !used.has(s.id));
+  const holds = ((sl && sl.holds) || []).filter(t => !(retail && retailStoreOf({ name: t })));
+  const tl = l => l.stop ? stopLine(l.stop) : weekLine(l.store + (l.bulk ? " bulk" : ""), (l.bulk ? "flower" : kindOf(l.origin).cls) + " hold", "pull 1x", null, "Standing retail drop: no invoice yet");
+  const lines = [
+    ...holds.map(t => weekLine(t, "hold other", "pull 1x", null, "On the sheet without an invoice yet")),
+    ...(retail ? retail.lines.filter(l => !l.bulk && l.origin === "FR").map(tl) : []), ...rest.filter(s => !s.bulk && (s.origin || "FR") === "FR").map(stopLine),
+    ...(retail ? retail.lines.filter(l => !l.bulk && l.origin === "LV").map(tl) : []), ...rest.filter(s => !s.bulk && s.origin === "LV").map(stopLine),
+    ...(retail ? retail.lines.filter(l => l.bulk).map(tl) : []), ...rest.filter(s => s.bulk).map(stopLine)];
+  return h("div", { class: "wblock" },
+    h("div", { class: "wtruck" }, withDay ? h("span", { class: "wday" }, docDay(day) + " ") : null, h("span", { class: "hl" }, `${TRUCK_LONG[truck] || truck}:${crew.length ? " " + crew.join(" & ") : ""}`)),
+    lines.length ? lines : h("div", { class: "wempty" }, " "));
+}
+function weekCell(day, friday) {
+  if (dayOff(day)) return h("td", null, friday ? h("div", { class: "wtruck" }, h("span", { class: "wday" }, docDay(day))) : null, h("div", { class: "woff" }, "No Deliveries"));
+  return weekTrucks(day).map(t => h("td", null, truckBlock(day, t, true)));
+}
+function weekView() {
+  const days = [0, 1, 2, 3, 4].map(i => iso(addDays(R.week, i))), [mon, tue, wed, thu, fri] = days;
+  const unsched = R.stops.filter(s => !s.day).sort(byCreated);
+  const fridayCells = dayOff(fri) ? [weekCell(fri, true)] : weekCell(fri, true);
+  return h("div", { class: "wsheet" },
+    h("div", { class: "rbar noprint" },
+      h("button", { class: "small", onclick: () => { R.view = "board"; render(); } }, "← Board"),
+      h("button", { class: "small", "aria-label": "Previous week", onclick: () => { R.week = addDays(R.week, -7); render(); } }, "‹"),
+      h("span", { class: "wk" }, "Week of " + R.week.toLocaleDateString(undefined, { month: "short", day: "numeric" })),
+      h("button", { class: "small", "aria-label": "Next week", onclick: () => { R.week = addDays(R.week, 7); render(); } }, "›"),
+      h("span", { style: { flex: "1" } }),
+      h("span", { class: "meta" }, "Blue = MIP · Green = Flower · pale lines have no invoice yet"),
+      h("button", { class: "small", onclick: openSheet }, "Add from sheet"),
+      h("button", { class: "small primary", onclick: () => print() }, "Print")),
+    h("table", { class: "wtbl" },
+      h("tr", null, [mon, tue, wed, thu].map(d => h("th", null, docDay(d)))),
+      h("tr", null, [mon, tue, wed, thu].map(d => h("td", null, dayOff(d) ? h("div", { class: "woff" }, "No Deliveries") : weekTrucks(d).map((t, i) => [i ? h("hr") : null, truckBlock(d, t, false)])))),
+      h("tr", null, fridayCells, h("td", { class: "wun" },
+        h("div", { class: "wtruck" }, h("span", { class: "hl peach" }, "Not yet scheduled")),
+        unsched.length ? unsched.map(stopLine) : h("div", { class: "wempty meta" }, "Nothing waiting")))));
+}
 function openDay(day) { R.view = "day"; R.day = day; R.truck = null; render(); scrollTo(0, 0); }
 function dayTrucks() {
   return [...new Set(dayStops(R.day).map(s => s.truck || ""))].sort((a, b) => (a === "") - (b === "") || a.localeCompare(b, undefined, { numeric: true }));
@@ -1050,7 +1143,7 @@ function openPlan(onlyDay) {
 // ---- Add from sheet: paste cells copied from the Transport Schedule sheet ----
 const invKey = n => String(n || "").replace(/^0+/, "");
 function openSheet() {
-  let drafts = [], slots = {}, warns = [];
+  let drafts = [], slots = {}, warns = [], offs = new Set(), note = "";
   const list = h("div", { style: { display: "flex", flexDirection: "column", gap: "8px" } }), msg = h("div", { class: "err" }), info = h("div", { class: "meta" });
   const addBtn = h("button", { class: "primary", type: "button", onclick: () => save() }, "Add to board");
   // Exact name, Apex name, or a sheet name answered before (saved on the buyer as sheetNames, or on an earlier card as sheetName).
@@ -1063,9 +1156,10 @@ function openSheet() {
   const autoPick = sg => sg[0] && sg[0].score >= 1 && (!sg[1] || sg[0].score - sg[1].score >= 0.25) ? sg[0].key : "";
   // One answer covers every line with the same store name in this paste (unanswered or auto-picked ones).
   const setPick = (d, val) => { const q = normName(d.name); for (const x of drafts) if (x === d || (normName(x.name) === q && !x.known && !x.oldId && (!x.pick || x.pick === x.auto))) { x.pick = val; x.auto = ""; } redraw(); };
-  function read(text, html) {
-    const rows = parseSheet(sheetGrid(text, html), R.week.getFullYear());
+  function read(text, html, pre) {
+    const rows = pre || parseSheet(sheetGrid(text, html), R.week.getFullYear());
     Object.assign(slots, rows.slots); for (const w of rows.warns) if (!warns.includes(w)) warns.push(w);
+    for (const d of rows.off || []) offs.add(d);
     const seen = new Set(drafts.map(d => invKey(d.invoiceNo)));
     for (const x of rows) {
       if (seen.has(invKey(x.invoiceNo))) continue; seen.add(invKey(x.invoiceNo));
@@ -1074,10 +1168,10 @@ function openSheet() {
         sugg: b || old ? [] : suggestBuyers(x.name, R.buyers, 5, new Set(R.stops.map(s => s.buyerKey))), pick: "" });   // pick: buyer key, "new", or "" (not answered yet)
       const dr = drafts[drafts.length - 1]; dr.pick = dr.auto = autoPick(dr.sugg);
     }
-    const colored = rows.some(x => x.origin);
+    const colored = rows.some(x => x.origin) && !rows.guessOrigin;
     const nAuto = drafts.filter(d => d.auto).length, nAsk = drafts.filter(d => !d.known && !d.oldId && !d.pick).length;
     const nSl = Object.keys(slots).length;
-    info.textContent = (warns.length ? "⚠ " + warns.join(" ") + " " : "") + (nSl ? `${nSl} truck-day${nSl === 1 ? "" : "s"} with crews (saved as the week's skeleton). ` : "") + (rows.length ? `Read ${rows.length} invoice${rows.length === 1 ? "" : "s"}.` + (nAuto ? ` ${nAuto} store${nAuto === 1 ? "" : "s"} matched automatically (marked "check").` : "") + (nAsk ? ` ${nAsk} need an answer.` : "") + (colored ? " FR/LV taken from the cell colors." : " No cell colors came through, so check FR/LV (set to FR).")
+    info.textContent = (note ? note + " " : "") + (warns.length ? "⚠ " + warns.join(" ") + " " : "") + (nSl ? `${nSl} truck-day${nSl === 1 ? "" : "s"} with crews (saved as the week's skeleton). ` : "") + (rows.length ? `Read ${rows.length} invoice${rows.length === 1 ? "" : "s"}.` + (nAuto ? ` ${nAuto} store${nAuto === 1 ? "" : "s"} matched automatically (marked "check").` : "") + (nAsk ? ` ${nAsk} need an answer.` : "") + (colored ? " FR/LV taken from the cell colors." : rows.guessOrigin ? " No colors here: MIP/Flower read from the ^ marks and the line order (MIP lines first, then Flower). Check them." : " No cell colors came through, so check FR/LV (set to FR).")
       : nSl ? "No invoice lines yet: only the skeleton will be saved." : "No invoice lines found. Copy the cells straight from the sheet (lines look like: Store 12345 pull 1x 40).");
     redraw();
   }
@@ -1121,6 +1215,7 @@ function openSheet() {
   // A day pasted again updates that day's skeleton (trucks, crews, placeholders). Kept in buyers/_slots { days: { "2026-12-14": { W99: {…} } } }.
   async function saveSlots() {
     const pasted = {}; for (const x of Object.values(slots)) (pasted[x.day] ||= {})[x.truck] = { truck: x.truck, crew: x.crew, holds: x.holds };
+    for (const d of offs) (pasted[d] ||= {})._off = true;   // "No Deliveries" on the sheet: no retail drop that day
     if (!Object.keys(pasted).length) return;
     const cut = iso(addDays(mondayOf(new Date()), -14)), days = Object.fromEntries(Object.entries(R.slots || {}).filter(([d]) => d >= cut));   // drop old weeks
     Object.assign(days, pasted); R.slots = days;
@@ -1167,13 +1262,30 @@ function openSheet() {
   const copyBtn = h("button", { type: "button", hidden: true, onclick: async () => {
     const t = "HANDSCAN PASTE\n--- text ---\n" + last.text + "\n--- html (" + last.html.length + " chars) ---\n" + last.html.slice(0, 200000);
     try { await navigator.clipboard.writeText(t); flash("Copied. Paste it in the chat with Claude."); } catch (e) { box.value = t; box.select(); msg.textContent = "Copy was blocked: the text is in the box, press Ctrl+C."; } } }, "Copy paste for Claude");
+  // v59: the transport Doc saved as a PDF (File → Download → PDF). Only today and later are read; older days in the file are skipped.
+  async function readPdf(f) {
+    msg.textContent = ""; info.textContent = "Reading " + f.name + "…";
+    try {
+      const lib = await import(P.PDFJS_URL); lib.GlobalWorkerOptions.workerSrc = P.PDFJS_WORKER;
+      const pdf = await lib.getDocument({ data: new Uint8Array(await f.arrayBuffer()), isEvalSupported: false }).promise, pages = [];
+      for (let p = 1; p <= pdf.numPages; p++) { const tc = await (await pdf.getPage(p)).getTextContent(); pages.push(tc.items.map(i => ({ s: i.str, x: i.transform[4], y: i.transform[5] }))); }
+      const from = todayIso(), all = parseSheet(scheduleGrid(pages), R.week.getFullYear());
+      const keep = all.filter(x => x.day && x.day >= from), weeks = [...new Set([...keep.map(x => x.day), ...Object.values(all.slots).map(x => x.day)].filter(d => d >= from).map(d => iso(mondayOf(fromIso(d)))))].sort();
+      Object.assign(keep, { slots: Object.fromEntries(Object.entries(all.slots).filter(([, x]) => x.day >= from)), warns: all.warns, off: [...all.off].filter(d => d >= from), guessOrigin: all.guessOrigin });
+      note = `From the PDF: ${weeks.length ? "weeks of " + weeks.map(w => fromIso(w).toLocaleDateString(undefined, { month: "short", day: "numeric" })).join(", ") : "nothing from this week on"} (days before today and lines with no day skipped).`;
+      if (!pdf.numPages || !all.length && !Object.keys(all.slots).length) { info.textContent = ""; msg.textContent = "No schedule text found in that PDF. Download the transport Doc as a PDF (File → Download → PDF) and try again."; return; }
+      read("", "", keep);
+    } catch (err) { info.textContent = ""; msg.textContent = "Couldn't read that PDF (" + (err && err.message || err) + ")."; console.error(err); }
+  }
+  const pdfIn = h("input", { type: "file", accept: ".pdf,application/pdf", hidden: true, onchange: e => { const f = e.target.files[0]; e.target.value = ""; if (f) readPdf(f); } });
   const box = h("textarea", { rows: 4, placeholder: "Click here and paste (Ctrl+V) the cells you copied from the transport sheet",
     onpaste: e => { const cd = e.clipboardData; if (!cd) return; e.preventDefault(); tryRead(cd.getData("text/plain"), cd.getData("text/html")); } });
   openDialog(h("div", { class: "dbody" },
     h("h2", { class: "title" }, "Add from sheet"),
-    h("p", { class: "meta" }, "Select the day columns (headings and truck lines included), or a block with no day heading (those go to Unscheduled, ready for Plan routes), copy, then paste here. Works from the transport Doc or a Sheet. Nothing there is changed."),
+    h("p", { class: "meta" }, "Select the day columns (headings and truck lines included), or a block with no day heading (those go to Unscheduled, ready for Plan routes), copy, then paste here. Works from the transport Doc or a Sheet. Or upload the Doc saved as a PDF (File → Download → PDF): today and later are read. Nothing there is changed."),
     box,
-    h("div", { class: "btns" }, h("button", { type: "button", onclick: () => { const t = box.value; if (t.trim()) { box.value = ""; tryRead(t, ""); } } }, "Read typed text"), copyBtn),
+    h("div", { class: "btns" }, h("button", { type: "button", onclick: () => { const t = box.value; if (t.trim()) { box.value = ""; tryRead(t, ""); } } }, "Read typed text"),
+      h("button", { type: "button", onclick: () => pdfIn.click() }, "Upload the schedule PDF"), pdfIn, copyBtn),
     info, truckList(), list, msg,
     h("div", { class: "btns" }, addBtn, h("button", { type: "button", onclick: closeDialog }, "Cancel"))));
   redraw();
