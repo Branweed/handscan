@@ -19,6 +19,10 @@ Repo is public: no passwords, driver names or employee IDs here.
 - Load check at the dock (Done loading; office sees X of Y loaded). Delivery scans: Match / Wrong stop / Not on manifest / Already scanned. Offline scanning, syncs later, CSV export.
 - Office → Trucks & phones: Drivers (add/remove/add back; new names on an uploaded manifest are added as soon as the files are read, and the review page says who), Trucks (add/edit/remove, removed copies in `trucks/_removed`), Office admins (add/remove/change password).
 
+## v61 (Dec 14): one-line rows + truck filter
+- Brandon picked "one-line rows" (pain points: scrolling, seeing one truck's week, too many chips/colors). `card()` now draws `.rrow`: short name · one dot per invoice (blue MIP / green Flower, click = edit that invoice) · cases · small icons only (🕘📞📅🚫📝, red ⚠ for address/receiving problems, "✓ Sent"); words for all of it in the hover tooltip; ✕ shows on hover. 📌 Placed is tooltip only. Tests now use `.rrow`.
+- Toolbar "All | W99 | BW | WW" (`R.only`) shows one truck's sections across the week.
+
 ## v60 (Dec 14): compact board, trucks in sections
 - Brandon: board was clunky; after adding the Open Invoices and Plan routes, W99 showed under BW. Now each day column = one section per truck in `OUR_VANS` order (W99, BW, WW; `truckRank`, also day-view tabs and truck lists), grey header (truck, crew, stop count, placeholders) and a thick line between trucks (`truckSections`, `.tsec`/`.tsech`). Cards under a truck have no truck chip.
 - Cards: sheet name (`shortName` = `sheetName` || Apex name; full name in tooltip), town on the title row, one chip per invoice ("MIP 18630 · 40", click = edit that invoice, `invChip`), "N cases". No "2 orders, one stop" / "Invoice …" rows.

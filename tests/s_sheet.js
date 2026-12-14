@@ -24,7 +24,7 @@ while(await r.locator('dialog .ask.bad button:has-text("new store")').count())aw
 await r.click('dialog button.primary');await r.waitForTimeout(800);
 const get=()=>r.evaluate(k=>Object.values(JSON.parse(localStorage.getItem(k)).routes.stops).filter(s=>/^Sheet/.test(s.name)).map(s=>[s.name,s.invoiceNo,s.day,s.truck,s.order,s.cases,s.origin,s.status,s.bulk].join(',')).sort(),KEY);
 console.log('STOPS:',JSON.stringify(await get()));
-console.log('CARD:',(await r.locator('.rcard',{hasText:'Sheet Store One'}).innerText()).replace(/\n/g,' | '));
+console.log('CARD:',(await r.locator('.rrow',{hasText:'Sheet Store One'}).innerText()).replace(/\n/g,' | '));
 await r.click('button:has-text("Add from sheet")');await paste(r,html(80,12));
 console.log('REPASTE chips:',(await r.locator('dialog .draft .chips').allInnerTexts()).join(' / '));
 await r.click('dialog button.primary');await r.waitForTimeout(800);

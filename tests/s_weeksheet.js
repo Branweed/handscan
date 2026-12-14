@@ -21,7 +21,7 @@ want(info,/weeks of Dec 7, Dec 14, Dec 21, Dec 28|weeks of Dec 14, Dec 21, Dec 2
 // board: opens on the week of Dec 14 (homeWeek); go there if today is earlier
 while(!/12\/14|Dec 14/.test(await r.locator('body').innerText().then(t=>t.slice(0,4000)))&&guard++<205){await r.click('button[aria-label="Next week"]');await r.waitForTimeout(300);}
 const board=await r.locator('.cols').innerText();console.log('BOARD retail lines:',(board.match(/🏪[^\n]*/g)||[]).join(' | '));
-await r.setViewportSize({width:820,height:900});await r.screenshot({path:'/tmp/hs-board.png'});await r.click('.rgroup>summary');await r.screenshot({path:'/tmp/hs-board-open.png'});await r.setViewportSize({width:1400,height:1000});
+await r.setViewportSize({width:820,height:900});await r.screenshot({path:'/tmp/hs-board.png'});await r.click('.rgroup>summary');await r.click('button:has-text("BW")');await r.screenshot({path:'/tmp/hs-board-bw.png'});await r.click('.seg button:has-text("All")');await r.screenshot({path:'/tmp/hs-board-open.png'});await r.setViewportSize({width:1400,height:1000});
 want(board,/🏪 Retail drop · WW\s*8\/8 in/,'Mon retail 8/8');want(board,/🏪 Retail drop · BW\s*8\/8 in/,'Wed retail 8/8');want(board,/🏪 Retail drop · WW\s*12\/12 in/,'Fri retail 12/12');
 await r.click('button:has-text("Week sheet")');await r.waitForTimeout(600);
 const ws=await r.locator('.wtbl').innerText();

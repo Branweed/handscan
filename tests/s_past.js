@@ -14,7 +14,7 @@ await r.evaluate(async()=>{const S=await import('./store.js');const st=await S.c
 await r.goto(C.BASE+'routes.html');await r.waitForTimeout(1800);
 const today=iso(new Date());const heads=await r.locator('.col .colh b').allInnerTexts();console.log(vp.width,'COLUMNS',heads.join(' | '));
 if(!/Unscheduled/.test(heads.join()))fail('no Unscheduled column');
-if(await r.locator('.rcard',{hasText:'Old Day Store'}).count())fail('past card shown');
+if(await r.locator('.rrow',{hasText:'Old Day Store'}).count())fail('past card shown');
 const btn=r.locator('button',{hasText:/Show past days/});if(!(await btn.count()))fail('no Show past days button');
 if(await r.locator('button[aria-label="Previous week"]').isEnabled())fail('previous week enabled while past hidden');
 // every shown day is today or later
@@ -24,10 +24,10 @@ if(vp.width<500){const sw=await r.evaluate(()=>[document.documentElement.scrollW
 await btn.click();await r.waitForTimeout(300);await r.locator('button[aria-label="Previous week"]').click();await r.waitForTimeout(300);
 const back=await r.locator('button[aria-label="Previous week"]');
 // find the old card by stepping back up to 2 weeks
-for(let i=0;i<2&&!(await r.locator('.rcard',{hasText:'Old Day Store'}).count());i++){await back.click();await r.waitForTimeout(300);}
-if(!(await r.locator('.rcard',{hasText:'Old Day Store'}).count()))fail('Show past days did not bring back the old card');
+for(let i=0;i<2&&!(await r.locator('.rrow',{hasText:'Old Day Store'}).count());i++){await back.click();await r.waitForTimeout(300);}
+if(!(await r.locator('.rrow',{hasText:'Old Day Store'}).count()))fail('Show past days did not bring back the old card');
 await r.locator('button',{hasText:'Hide past days'}).click();await r.waitForTimeout(300);
-if(await r.locator('.rcard',{hasText:'Old Day Store'}).count())fail('Hide past days did not hide it');
+if(await r.locator('.rrow',{hasText:'Old Day Store'}).count())fail('Hide past days did not hide it');
 if(log.some(l=>/error/i.test(l)))fail('console errors: '+log.filter(l=>/error/i.test(l)).join(' / '));
 await ctx.close();}
 await b.close();console.log(bad?'FAILED':'OK');process.exit(bad?1:0);})();

@@ -5,7 +5,7 @@ const KEY="manifest-check-demo:v4";
 const r=await ctx.newPage();C.watch(r,'routes',log);
 await r.goto(C.BASE+'admin.html');await r.waitForTimeout(1200);
 await r.goto(C.BASE+'routes.html?past=1');await r.waitForTimeout(1500);
-const card=r.locator('.rcard',{hasText:'Harbor Light'}).first();
+const card=r.locator('.rrow',{hasText:'Harbor Light'}).first();
 console.log('CARD chips:',(await card.locator('.chip').allInnerTexts()).join(' | '));
 await card.click();await r.waitForTimeout(400);
 const dlg=r.locator('dialog');
