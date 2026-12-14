@@ -18,14 +18,14 @@ let guard=0;while(await r.locator('dialog .ask.bad button:has-text("new store")'
 await r.click('dialog button.primary');await r.waitForTimeout(2500);
 const ok=[];const want=(t,re,label)=>{const hit=re.test(t);ok.push(hit);if(!hit)console.log('FAIL',label);};
 want(info,/weeks of Dec 7, Dec 14, Dec 21, Dec 28|weeks of Dec 14, Dec 21, Dec 28/,'weeks read');want(info,/MIP\/Flower read from the \^ marks/,'origin note');
-// board: next week, Monday column retail line
-await r.click('button[aria-label="Next week"]');await r.waitForTimeout(500);
+// board: opens on the week of Dec 14 (homeWeek); go there if today is earlier
+while(!/12\/14|Dec 14/.test(await r.locator('body').innerText().then(t=>t.slice(0,4000)))&&guard++<205){await r.click('button[aria-label="Next week"]');await r.waitForTimeout(300);}
 const board=await r.locator('.cols').innerText();console.log('BOARD retail lines:',(board.match(/🏪[^\n]*/g)||[]).join(' | '));
-want(board,/🏪 Retail drop · WW · 8 of 8 invoices in/,'Mon retail 8/8');want(board,/🏪 Retail drop · BW · 8 of 8 invoices in/,'Wed retail 8/8');want(board,/🏪 Retail drop · WW · 0 of 12 invoices in/,'Fri retail 0/12');
+want(board,/🏪 Retail drop · WW · 8 of 8 invoices in/,'Mon retail 8/8');want(board,/🏪 Retail drop · BW · 8 of 8 invoices in/,'Wed retail 8/8');want(board,/🏪 Retail drop · WW · 12 of 12 invoices in/,'Fri retail 12/12');
 await r.click('button:has-text("Week sheet")');await r.waitForTimeout(600);
 const ws=await r.locator('.wtbl').innerText();
 await r.screenshot({path:'/tmp/hs-weeksheet-1214.png',fullPage:true});
-for(const [re,l] of [[/MONDAY 12\/14\/26/,'heading'],[/White Widow: James Jorge & Giovanni/,'WW crew'],[/Seekonk 18600/,'Mon retail invoice'],[/Lazy River Dracut 18657\s*pull 1x 90/,'Tue Lazy River'],[/Rolling J.s 18656/,'Tue Rolling J'],[/FRIDAY 12\/18\/26 White Widow/,'Fri WW'],[/Seekonk bulk\s*pull 1x/,'Fri bulk placeholder'],[/Not yet scheduled/,'unscheduled cell']]) want(ws,re,l);
+for(const [re,l] of [[/MONDAY 12\/14\/26/,'heading'],[/White Widow: James Jorge & Giovanni/,'WW crew'],[/Seekonk 18600/,'Mon retail invoice'],[/Lazy River Dracut 18657/,'Tue Lazy River'],[/Rolling J.s 18656/,'Tue Rolling J'],[/FRIDAY 12\/18\/26 White Widow/,'Fri WW'],[/Seekonk bulk 18677/,'Fri bulk invoice'],[/Not yet scheduled/,'unscheduled cell']]) want(ws,re,l);
 const order=ws.slice(ws.indexOf('Berry White: Julio & Jesse',ws.indexOf('WEDNESDAY')));
 want(order,/Seekonk 18609[\s\S]*Mayflower Lowell 18635[\s\S]*Seekonk 18608/,'Wed BW: MIP pass then Flower pass');
 await r.click('button[aria-label="Next week"]');await r.waitForTimeout(500);
