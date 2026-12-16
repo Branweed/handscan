@@ -19,6 +19,14 @@ Repo is public: no passwords, driver names or employee IDs here.
 - Load check at the dock (Done loading; office sees X of Y loaded). Delivery scans: Match / Wrong stop / Not on manifest / Already scanned. Offline scanning, syncs later, CSV export.
 - Office → Trucks & phones: Drivers (add/remove/add back; new names on an uploaded manifest are added as soon as the files are read, and the review page says who), Trucks (add/edit/remove, removed copies in `trucks/_removed`), Office admins (add/remove/change password).
 
+## v62 (Dec 16): Apex sales invoice checked with the manifest + WTI
+- Office upload takes the Apex invoice too (e.g. `NEA18687.pdf`, one full order). New `sales-invoice.js`: `isSalesInvoice`, `parseSalesInvoice` (header: invoice #, delivery, Shipping truck, driver, ship-to license, totals; lines: #, brand, Sku, cases, units, batch, grams/unit), `ocrPdf`, `checkSales`.
+- Apex invoices can be picture-only (Brandon's NEA18687 had only "Page n of 4" as text): `parseManifestFile` treats < 40 chars/page as a picture and runs Tesseract.js 7 from jsDelivr (free, in the browser, 300 dpi, ~4 s/page, progress in the busy line). `ocr: true` on the result.
+- Matching: invoice line ↔ one WTI batch group (by IDF-weighted product-name words AND batch with OCR look-alikes folded; greedy best pairs). Checks cases = boxes, units = qty (grams via grams/unit), totals, ship-to license, delivery date, driver (first 4 letters of last name), truck words in the manifest vehicle. Garbled OCR batches don't warn; picture mode flags a batch only if it reads ≥0.95 like another box's batch; typed-text invoices flag any batch difference. Line-number misreads ("11"→"1") are handled.
+- Review: per stop "Invoice NEA18687 ✓ 24 of 24 lines match the WTI · 35 cases / 35 boxes · 1190 units", problems listed, "Show lines" table. Problems also go to the run warnings (⚠).
+- Also new in combine: mg strength in the item names, manifest vs WTI (caught 6 Bricks …206745 Lavender Limoncello: 100mg on the manifest, 150mg on WTI/invoice).
+- Test `s_salesinv` needs the real files: `HS_INV_DIR` (manifest, WTI, NEA pdf) and `HS_TESS` (a node_modules with tesseract.js, tesseract.js-core, @tesseract.js-data/eng); SKIPs without them. Real files are not in the repo.
+
 ## v61 (Dec 14): one-line rows + truck filter
 - Brandon picked "one-line rows" (pain points: scrolling, seeing one truck's week, too many chips/colors). `card()` now draws `.rrow`: short name · one dot per invoice (blue MIP / green Flower, click = edit that invoice) · cases · small icons only (🕘📞📅🚫📝, red ⚠ for address/receiving problems, "✓ Sent"); words for all of it in the hover tooltip; ✕ shows on hover. 📌 Placed is tooltip only. Tests now use `.rrow`.
 - Toolbar "All | W99 | BW | WW" (`R.only`) shows one truck's sections across the week.

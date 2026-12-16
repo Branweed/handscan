@@ -16,22 +16,38 @@
  * The office page always shows a preview, so anything it gets wrong can be fixed before sending.
  */
 import { TAG_RE, TAG_RE_G, normalizeTag, looksLikeTag, uid, originInfo, originRank , mergeCrew } from "./shared.js";
+import * as SI from "./sales-invoice.js";   // Apex sales invoices, checked against the WTI
 
 const PDFJS_VER = "4.4.168";
 export const PDFJS_URL = `https://cdn.jsdelivr.net/npm/pdfjs-dist@${PDFJS_VER}/build/pdf.min.mjs`;
 export const PDFJS_WORKER = `https://cdn.jsdelivr.net/npm/pdfjs-dist@${PDFJS_VER}/build/pdf.worker.min.mjs`;
 
-export async function parseManifestFile(file) {
+// onStatus(text): progress for slow steps (reading a picture-only invoice takes a few seconds a page)
+export async function parseManifestFile(file, onStatus = () => {}) {
   const name = file.name || "";
   if (/\.pdf$/i.test(name) || file.type === "application/pdf") {
     const lib = await import(/* @vite-ignore */ PDFJS_URL);
     lib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER;
-    const lines = await pdfToLines(lib, new Uint8Array(await file.arrayBuffer()));
-    if (!lines.length) return finish({ stops: [], warnings: ["This PDF has no readable text. It may be a scan or photo — export it from Metrc as a PDF or CSV instead."] }, "pdf", name, "");
+    const data = new Uint8Array(await file.arrayBuffer());
+    const lines = await pdfToLines(lib, data.slice());
+    const S = SI;
+    if (lines.length && S.isSalesInvoice(lineTextAll(lines))) return S.parseSalesInvoice(lineTextAll(lines), name);
+    const pages = Math.max(1, ...lines.map(l => l.page)), chars = lineTextAll(lines).replace(/Page \d+ of \d+/gi, "").replace(/\s/g, "").length;
+    if (chars < 40 * pages) {
+      // (almost) no text — just "Page 1 of 4" and the like: Apex invoices are often saved as pictures, so read the page images (free, in this browser)
+      let text = "";
+      try { text = await S.ocrPdf(lib, data, (p, n) => onStatus(`Reading ${name} (picture, page ${p} of ${n})…`)); } catch (e) { console.warn("OCR failed", e); }
+      if (S.isSalesInvoice(text)) return { ...S.parseSalesInvoice(text, name), ocr: true };
+      return finish({ stops: [], warnings: ["This PDF has no readable text. It may be a scan or photo — export it from Metrc as a PDF or CSV instead."] }, "pdf", name, text);
+    }
     return parsePdfLines(lines, name);
   }
-  return parseText(await file.text(), name);
+  const t = await file.text();
+  const S = SI;
+  if (S.isSalesInvoice(t)) return S.parseSalesInvoice(t, name);
+  return parseText(t, name);
 }
+const lineTextAll = lines => lines.map(l => l.segs.map(x => x.t).join(" ")).join("\n");
 export const parsePdfLines = (lines, name = "") => finish(parseLines(lines), "pdf", name, linesToText(lines));
 
 export function parseText(text, name = "") {
@@ -565,7 +581,7 @@ export function qtyMatches(a, b) {
 
 export function combine(input) {
   const results = JSON.parse(JSON.stringify(input));       // the parsed files stay untouched, so more can be added later
-  const manifests = results.filter(r => r.kind !== "invoice"), invoices = results.filter(r => r.kind === "invoice");
+  const sales = results.filter(r => r.kind === "sales"), manifests = results.filter(r => r.kind !== "invoice" && r.kind !== "sales"), invoices = results.filter(r => r.kind === "invoice");
   const stops = [], warnings = [];
   const from = r => (r.origin && r.origin.name ? ` (${r.origin.name})` : "");
   const label = r => (r.kind === "invoice" ? `WTI ${r.invoiceNo || r.fileName}${from(r)}` : `Manifest ${r.manifestNo || r.fileName}${from(r)}`);
@@ -596,6 +612,13 @@ export function combine(input) {
       else if (ip.batch && p.batch && !sameBatch(p.batch, ip.batch)) {
         warnings.push(`${ip.tag} (${name}): batch is ${p.batch} on the manifest but ${ip.batch} on the WTI.`);
         chk.level = "warn"; chk.notes.push(`WTI batch ${ip.batch}`);
+      }
+      // strength in the names: "…Lavender Limoncello Gummies 150mg" on the WTI vs "Gummy - 100mg (20Pk) - …" on the manifest
+      const mg = t => new Set([...String(t || "").matchAll(/(\d+)\s?mg\b/gi)].map(x => +x[1]).filter(x => x >= 10));
+      const wm = mg(ip.item), mm = mg(p.item);
+      if (wm.size && mm.size && ![...wm].some(x => mm.has(x))) {
+        warnings.push(`${ip.tag} (${name}): ${[...mm].join("/")}mg on the manifest but ${[...wm].join("/")}mg on the WTI (${ip.item}).`);
+        if (chk.level === "ok") chk.level = "warn"; chk.notes.push(`WTI says ${[...wm].join("/")}mg`);
       }
       if (ip.qty && p.qty && !qtyMatches(p, ip)) {
         warnings.push(`⚠ ${ip.tag} (${name}): quantity is ${p.qty} ${p.uom} on the manifest but ${ip.qty} ${ip.uom} on ${label(inv)}.`);
@@ -641,6 +664,30 @@ export function combine(input) {
   const dates = [...new Set(manifests.map(r => r.date).filter(Boolean))];
   if (dates.length > 1) warnings.push(`The manifests have different departure dates (${dates.join(", ")}).`);
   const dated = manifests.find(r => r.date) || invoices.find(r => r.date);
+  // Apex sales invoices (NEA18687.pdf): each one is checked line by line against its order's WTI boxes
+  const crew = mergeCrew(results.flatMap(r => r.transporters || []));
+  for (const inv of sales) {
+    const lab = `Invoice ${inv.invoiceNo || inv.fileName}`, dig = mkey(inv.invoiceNo);
+    inv.warnings.forEach(w => warnings.push(`${lab}: ${w}`));
+    const s = merged.find(x => x.sets.some(y => dig && mkey(y.invoiceNo) === dig)) || merged.find(x => inv.shipToLicense && String(x.license || "").toUpperCase() === inv.shipToLicense);
+    if (!s) { warnings.push(`⚠ ${lab}${inv.shipToLicense ? ` (${inv.shipToLicense})` : ""}: no manifest or WTI for this order in these files, so it wasn't checked.`); continue; }
+    const set = s.sets.find(y => dig && mkey(y.invoiceNo) === dig) || s.sets.find(y => inv.originLicense && y.originLicense === inv.originLicense);
+    const pk = set ? s.packages.filter(p => mkey(p.manifestNo) === mkey(set.manifestNo)) : s.packages;
+    const c = SI.checkSales(inv, pk);
+    c.fileName = inv.fileName; c.fromWti = !!(set && set.invoiceNo);
+    if (!c.fromWti) c.notes.unshift("No WTI for this order: checked against the manifest (1 package = 1 case).");
+    if (inv.shipToLicense && s.license && inv.shipToLicense !== String(s.license).toUpperCase()) c.notes.push(`Ships to ${inv.shipToLicense} on the invoice, ${s.license} on the manifest.`);
+    if (inv.delivery && dated && dated.date && inv.delivery !== dated.date) c.notes.push(`Delivery ${inv.delivery} on the invoice, ${dated.date} on the manifest.`);
+    const last = String(inv.driver || "").trim().split(/\s+/).pop().toLowerCase().slice(0, 4);
+    if (last && crew.length && !crew.some(t => String(t.name || "").toLowerCase().split(/\s+/).some(w => w.slice(0, 4) === last))) c.notes.push(`Driver ${inv.driver} on the invoice isn't on the manifest.`);
+    const vh = String((manifests.find(r => r.vehicle) || {}).vehicle || "").toLowerCase();
+    if (inv.shipping && vh && !inv.shipping.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).every(w => vh.includes(w))) c.notes.push(`Truck ${inv.shipping} on the invoice; the manifest has ${vh}.`);
+    (s.salesChecks = s.salesChecks || []).push(c);
+    const bad = c.rows.filter(r => r.level !== "ok");
+    for (const r of bad) warnings.push(`${r.level === "bad" ? "⚠ " : ""}${lab} line ${r.n} (${r.group ? r.group.item : r.line.brand}): ${r.notes.join("; ")}.`);
+    for (const g of c.extra) warnings.push(`⚠ ${lab}: box ${g.boxes.join(", ")} (${g.item}, batch ${g.batch || "?"}) is on the WTI but not on the invoice.`);
+    for (const n of c.notes) warnings.push(`${/^No WTI/.test(n) ? "" : "⚠ "}${lab}: ${n}`);
+  }
   return {
     date: dated ? dated.date : "",
     stops: merged, warnings: [...new Set(warnings)],

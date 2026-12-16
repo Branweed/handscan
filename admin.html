@@ -59,6 +59,8 @@
 .stopcard>.grid2{margin:10px 0}
 .warnlist{margin:8px 0 0;padding-left:20px;color:var(--warn);font-size:14px}
 .oklist{margin:8px 0 0;color:var(--ok);font-size:14px;font-weight:700}
+.salesbox{border:1px solid var(--line);border-left:4px solid var(--bad);border-radius:10px;padding:8px 10px;margin:0 0 10px;font-size:14px}.salesbox.good{border-left-color:var(--ok)}
+.salestbl{width:100%;border-collapse:collapse;margin-top:8px;font-size:13px}.salestbl th,.salestbl td{text-align:left;padding:3px 6px;border-top:1px solid var(--line);vertical-align:top}.salestbl tr.bad td{color:var(--bad)}.salestbl tr.warn td{color:var(--warn)}
 pre.raw{white-space:pre-wrap;font-size:12px;max-height:340px;overflow:auto;background:var(--field);border-radius:10px;padding:10px}
 table.res{width:100%;border-collapse:collapse;font-size:14px}
 table.res td,table.res th{padding:8px 6px;border-top:1px solid var(--line);text-align:left;vertical-align:top}
@@ -160,13 +162,13 @@ function uploadView() {
   const drop = h("label", { class: "drop",
       ondragover: e => { e.preventDefault(); drop.classList.add("over"); }, ondragleave: () => drop.classList.remove("over"),
       ondrop: e => { e.preventDefault(); drop.classList.remove("over"); readFiles(e.dataTransfer.files); } },
-    h("b", null, "Choose a truck's manifests and WTIs"), h("span", { class: "meta" }, "Select them all at once (PDF or CSV) · or drop them here"), input);
+    h("b", null, "Choose a truck's manifests, WTIs and Apex invoices"), h("span", { class: "meta" }, "Select them all at once (PDF or CSV) · or drop them here"), input);
   return h("div", { class: "card" },
     h("h2", { class: "title", style: { marginTop: 0 } }, "Upload a run"),
     drop,
     h("div", { class: "btns", style: { marginTop: "12px" } },
       h("button", { onclick: () => { A.draft = blankDraft(); render(); } }, "Start a blank run instead")),
-    h("p", { class: "meta" }, "Each Metrc manifest becomes a stop. WTIs are matched to their manifest by manifest number: they add box numbers and are checked tag by tag. You'll review everything and pick the truck before anything is sent."));
+    h("p", { class: "meta" }, "Each Metrc manifest becomes a stop. WTIs are matched to their manifest by manifest number: they add box numbers and are checked tag by tag. An Apex invoice (e.g. NEA18687.pdf) is checked line by line against its WTI: product, batch, cases = boxes, units. Picture-only invoices are read like a photo, a few seconds a page. You'll review everything and pick the truck before anything is sent."));
 }
 function blankDraft() {
   return { date: today(), truck: "", crew: [], source: "manual", files: [], warnings: [], rawText: "", transporters: [], vehicle: "",
@@ -184,7 +186,7 @@ async function readFiles(list, add = false) {
     const P = await import("./manifest-parser.js");
     const results = prev ? [...prev._results] : [];
     for (const f of files) {
-      const r = await P.parseManifestFile(f);
+      const r = await P.parseManifestFile(f, t => { A.busy = t; render(); });
       if (results.some(x => x.fileName === r.fileName && x.manifestNo === r.manifestNo && x.invoiceNo === r.invoiceNo)) continue;   // same file twice
       results.push(r);
     }
@@ -272,6 +274,26 @@ function planNote(d) {
       p.missing.length ? h("li", null, `Planned for ${p.truck} but not in these files: ${p.missing.join(", ")}`) : null));
 }
 
+// Apex invoice vs WTI for one stop: a summary line, problems listed, and every line on request
+function salesView(c) {
+  const bad = c.rows.filter(r => r.level !== "ok"), allOk = !bad.length && !c.extra.length && !c.notes.filter(n => !/^No WTI/.test(n)).length;
+  const open = A.openSales || (A.openSales = new Set()), k = c.invoiceNo || c.fileName;
+  return h("div", { class: "salesbox" + (allOk ? " good" : "") },
+    h("div", { class: "rb" },
+      h("div", null, h("b", null, `Invoice ${c.invoiceNo || c.fileName}`), " ",
+        h("span", { class: "chip " + (allOk ? "ok" : "bad") }, allOk ? `✓ ${c.ok} of ${c.of} lines match the WTI` : `${c.of - c.ok + c.extra.length} to look at`),
+        h("span", { class: "meta" }, ` · ${c.cases} cases / ${c.boxes} boxes · ${c.units} units`)),
+      h("button", { class: "small", onclick: () => { open.has(k) ? open.delete(k) : open.add(k); render(); } }, open.has(k) ? "Hide lines" : "Show lines")),
+    c.notes.length ? h("ul", { class: "warnlist" }, c.notes.map(n => h("li", null, n))) : null,
+    bad.length ? h("ul", { class: "warnlist", style: { color: "var(--bad)" } }, bad.map(r => h("li", null, `Line ${r.n} (${r.group ? r.group.item : r.line.brand}): ${r.notes.join("; ")}`))) : null,
+    c.extra.length ? h("ul", { class: "warnlist", style: { color: "var(--bad)" } }, c.extra.map(g => h("li", null, `Box ${g.boxes.join(", ")} (${g.item}) is on the WTI but not on the invoice`))) : null,
+    open.has(k) ? h("table", { class: "salestbl" },
+      h("tr", null, ["#", "Invoice", "Cases", "Units", "WTI boxes", "Batch", ""].map(x => h("th", null, x))),
+      c.rows.map(r => h("tr", { class: r.level },
+        h("td", null, r.n), h("td", null, r.group ? r.group.item : r.line.brand + " " + (r.line.sku || "")), h("td", null, r.line.cases || "?"), h("td", null, r.line.units || "?"),
+        h("td", null, r.group ? r.group.boxes.join(", ") : "—"), h("td", null, r.group ? r.group.batch : r.line.batch || ""), h("td", null, r.level === "ok" ? "✓" : r.level === "warn" ? "check" : "✗")))) : null);
+}
+
 function draftView() {
   const d = A.draft;
   const total = d.stops.reduce((n, s) => n + s.packages.filter(p => p.tag).length, 0);
@@ -332,6 +354,7 @@ function draftView() {
         x.invoiceNo ? null : h("span", { class: "chip warn", style: { marginLeft: "6px" } }, "no WTI")))) : null,
       (() => { const c = s.packages.filter(p => p.check), ok = c.filter(p => p.check.level === "ok").length;
         return c.length ? h("div", { class: "meta", style: { margin: "0 0 6px" } }, h("span", { class: "chip " + (ok === c.length ? "ok" : "warn") }, `${ok} of ${c.length} match the WTI`)) : null; })(),
+      (s.salesChecks || []).map(salesView),
       h("div", { class: "prow head" }, ["From", "Box", "Metrc tag", "Item", "Qty", "Unit", "Batch", "WTI check", ""].map(x => h("div", null, x))),
       s.packages.map((p, pi) => {
         if (A.onlyProblems && (!p.check || p.check.level === "ok") && p.tag) return null;
