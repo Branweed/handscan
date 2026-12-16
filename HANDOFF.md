@@ -19,12 +19,18 @@ Repo is public: no passwords, driver names or employee IDs here.
 - Load check at the dock (Done loading; office sees X of Y loaded). Delivery scans: Match / Wrong stop / Not on manifest / Already scanned. Offline scanning, syncs later, CSV export.
 - Office → Trucks & phones: Drivers (add/remove/add back; new names on an uploaded manifest are added as soon as the files are read, and the review page says who), Trucks (add/edit/remove, removed copies in `trucks/_removed`), Office admins (add/remove/change password).
 
+## v63 (Dec 16): paste the Apex invoice (best source)
+- Ctrl+P "Save as PDF" in Apex only captures the screen, but Ctrl+A / Ctrl+C on the invoice page copies everything as text. Upload page: "📋 Paste an Apex invoice" box (kept and read with the files); review: same box with "Check this invoice". A newer copy of the same invoice # replaces the older one (paste beats picture).
+- `parseSalesInvoice` also reads the copied layout (line number alone on its row after the "# Name Details…" header, brand on the next row): exact batches. Payment/bank details are cut from the kept text.
+- New check: "Second Agent" on the invoice vs the manifest crew. Invoice line mg vs the manifest item name also fires on pasted text.
+- Test `s_pasteinv` (HS_INV_DIR + HS_PASTE; real order files are never put in this public repo; SKIPs without them). Fails if the picture reader loads for a paste.
+
 ## v62 (Dec 16): Apex sales invoice checked with the manifest + WTI
-- Office upload takes the Apex invoice too (e.g. `NEA18687.pdf`, one full order). New `sales-invoice.js`: `isSalesInvoice`, `parseSalesInvoice` (header: invoice #, delivery, Shipping truck, driver, ship-to license, totals; lines: #, brand, Sku, cases, units, batch, grams/unit), `ocrPdf`, `checkSales`.
-- Apex invoices can be picture-only (Brandon's NEA18687 had only "Page n of 4" as text): `parseManifestFile` treats < 40 chars/page as a picture and runs Tesseract.js 7 from jsDelivr (free, in the browser, 300 dpi, ~4 s/page, progress in the busy line). `ocr: true` on the result.
+- Office upload takes the Apex invoice too (e.g. `NEA12345.pdf`, one full order). New `sales-invoice.js`: `isSalesInvoice`, `parseSalesInvoice` (header: invoice #, delivery, Shipping truck, driver, ship-to license, totals; lines: #, brand, Sku, cases, units, batch, grams/unit), `ocrPdf`, `checkSales`.
+- Apex invoices can be picture-only (a real one had only "Page n of 4" as text): `parseManifestFile` treats < 40 chars/page as a picture and runs Tesseract.js 7 from jsDelivr (free, in the browser, 300 dpi, ~4 s/page, progress in the busy line). `ocr: true` on the result.
 - Matching: invoice line ↔ one WTI batch group (by IDF-weighted product-name words AND batch with OCR look-alikes folded; greedy best pairs). Checks cases = boxes, units = qty (grams via grams/unit), totals, ship-to license, delivery date, driver (first 4 letters of last name), truck words in the manifest vehicle. Garbled OCR batches don't warn; picture mode flags a batch only if it reads ≥0.95 like another box's batch; typed-text invoices flag any batch difference. Line-number misreads ("11"→"1") are handled.
-- Review: per stop "Invoice NEA18687 ✓ 24 of 24 lines match the WTI · 35 cases / 35 boxes · 1190 units", problems listed, "Show lines" table. Problems also go to the run warnings (⚠).
-- Also new in combine: mg strength in the item names, manifest vs WTI (caught 6 Bricks …206745 Lavender Limoncello: 100mg on the manifest, 150mg on WTI/invoice).
+- Review: per stop "Invoice NEA12345 ✓ 24 of 24 lines match the WTI · 35 cases / 35 boxes · 1190 units", problems listed, "Show lines" table. Problems also go to the run warnings (⚠).
+- Also new in combine: mg strength in the item names, manifest vs WTI.
 - Test `s_salesinv` needs the real files: `HS_INV_DIR` (manifest, WTI, NEA pdf) and `HS_TESS` (a node_modules with tesseract.js, tesseract.js-core, @tesseract.js-data/eng); SKIPs without them. Real files are not in the repo.
 
 ## v61 (Dec 14): one-line rows + truck filter

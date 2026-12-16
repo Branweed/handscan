@@ -59,6 +59,7 @@
 .stopcard>.grid2{margin:10px 0}
 .warnlist{margin:8px 0 0;padding-left:20px;color:var(--warn);font-size:14px}
 .oklist{margin:8px 0 0;color:var(--ok);font-size:14px;font-weight:700}
+.pastewrap{margin:10px 0 0;font-size:14px}.pastewrap>summary{cursor:pointer;font-weight:600}.pastebox{width:100%;margin-top:6px;font:13px/1.4 ui-monospace,monospace;box-sizing:border-box}
 .salesbox{border:1px solid var(--line);border-left:4px solid var(--bad);border-radius:10px;padding:8px 10px;margin:0 0 10px;font-size:14px}.salesbox.good{border-left-color:var(--ok)}
 .salestbl{width:100%;border-collapse:collapse;margin-top:8px;font-size:13px}.salestbl th,.salestbl td{text-align:left;padding:3px 6px;border-top:1px solid var(--line);vertical-align:top}.salestbl tr.bad td{color:var(--bad)}.salestbl tr.warn td{color:var(--warn)}
 pre.raw{white-space:pre-wrap;font-size:12px;max-height:340px;overflow:auto;background:var(--field);border-radius:10px;padding:10px}
@@ -166,9 +167,10 @@ function uploadView() {
   return h("div", { class: "card" },
     h("h2", { class: "title", style: { marginTop: 0 } }, "Upload a run"),
     drop,
+    pasteBox(false),
     h("div", { class: "btns", style: { marginTop: "12px" } },
       h("button", { onclick: () => { A.draft = blankDraft(); render(); } }, "Start a blank run instead")),
-    h("p", { class: "meta" }, "Each Metrc manifest becomes a stop. WTIs are matched to their manifest by manifest number: they add box numbers and are checked tag by tag. An Apex invoice (e.g. NEA18687.pdf) is checked line by line against its WTI: product, batch, cases = boxes, units. Picture-only invoices are read like a photo, a few seconds a page. You'll review everything and pick the truck before anything is sent."));
+    h("p", { class: "meta" }, "Each Metrc manifest becomes a stop. WTIs are matched to their manifest by manifest number: they add box numbers and are checked tag by tag. An Apex invoice (e.g. NEA12345.pdf) is checked line by line against its WTI: product, batch, cases = boxes, units. Picture-only invoices are read like a photo, a few seconds a page. You'll review everything and pick the truck before anything is sent."));
 }
 function blankDraft() {
   return { date: today(), truck: "", crew: [], source: "manual", files: [], warnings: [], rawText: "", transporters: [], vehicle: "",
@@ -177,9 +179,30 @@ function blankDraft() {
 const blankPkg = () => ({ box: "", tag: "", item: "", qty: "", uom: "", batch: "" });
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 
+// Apex invoice copied from its web page (Ctrl+A, Ctrl+C on the invoice, then paste): exact, instant, no picture reading.
+// Before the files: kept and read together with them. In the review: added to the run right away.
+const pastedFile = t => new File([t], "Pasted Apex invoice.txt", { type: "text/plain" });
+function pasteBox(add) {
+  const ta = h("textarea", { class: "pastebox", rows: 4, placeholder: "Optional: open the invoice in Apex, press Ctrl+A then Ctrl+C, and paste here (Ctrl+V). Paste one invoice at a time.",
+    oninput: e => { A.pasteInv = e.target.value; ok.disabled = !isInv(e.target.value); hint.textContent = hintFor(e.target.value); } });
+  ta.value = A.pasteInv || "";
+  const isInv = t => /INVOICE\s*#/i.test(t) && /Units\s+total/i.test(t);
+  const hintFor = t => !t.trim() ? "" : isInv(t) ? `✓ Invoice ${((t.match(/INVOICE\s*#\s*([A-Z]{0,4}\d{4,7})/i) || [])[1] || "")} ready${add ? "" : " — it's checked when you choose the files above"}.` : "That doesn't look like an Apex invoice (no \"INVOICE #\" or \"Units total\"). Copy the whole invoice page.";
+  const hint = h("div", { class: "meta" }, hintFor(A.pasteInv || ""));
+  const ok = h("button", { class: "small", disabled: !isInv(A.pasteInv || ""), onclick: () => {
+    const t = A.pasteInv; A.pasteInv = "";
+    if (add) readFiles([pastedFile(t)], true); else { A.pendingPaste = [...(A.pendingPaste || []), t]; render(); } } }, add ? "Check this invoice" : "Keep it with the files");
+  return h("details", { class: "pastewrap", open: !!(A.pasteInv || (A.pendingPaste || []).length) },
+    h("summary", null, "📋 Paste an Apex invoice", (A.pendingPaste || []).length && !add ? h("span", { class: "chip ok", style: { marginLeft: "6px" } }, `${A.pendingPaste.length} kept`) : null),
+    ta, h("div", { class: "rb", style: { marginTop: "6px" } }, hint, ok));
+}
+
 // add = true: more files for the run being checked (e.g. the Lakeville set after the Fall River one)
 async function readFiles(list, add = false) {
   const files = [...(list || [])]; if (!files.length) return;
+  // pasted invoices kept on the upload page come along with the first files
+  if (!add && (A.pendingPaste || []).length) { files.push(...A.pendingPaste.map(pastedFile)); A.pendingPaste = []; }
+  if (!add && A.pasteInv && /INVOICE\s*#/i.test(A.pasteInv)) { files.push(pastedFile(A.pasteInv)); A.pasteInv = ""; }
   const prev = add && A.draft && A.draft._results ? A.draft : null;
   A.busy = `Reading ${plural(files.length, "file")}…`; render();
   try {
@@ -188,6 +211,7 @@ async function readFiles(list, add = false) {
     for (const f of files) {
       const r = await P.parseManifestFile(f, t => { A.busy = t; render(); });
       if (results.some(x => x.fileName === r.fileName && x.manifestNo === r.manifestNo && x.invoiceNo === r.invoiceNo)) continue;   // same file twice
+      if (r.kind === "sales") { const i = results.findIndex(x => x.kind === "sales" && x.invoiceNo && x.invoiceNo === r.invoiceNo); if (i >= 0) results.splice(i, 1); }   // newer copy of the same invoice wins (a paste beats a picture)
       results.push(r);
     }
     const run = P.combine(results);
@@ -333,7 +357,8 @@ function draftView() {
         h("div", { class: "meta" }, single.length
           ? `Only one set found for ${single.map(s => `${s.name} (${s.sets[0].origin})`).join(", ")}. If ${single.length > 1 ? "there are" : "there's"} more for ${single.length > 1 ? "them" : "it"}, add the other manifest and WTI.`
           : "Every manifest for the same customer is combined into one stop."),
-        h("label", { class: "btn small", style: { cursor: "pointer" }, title: "Adds files to this run. Changes typed below are reset." }, "+ Add more files", more)) : null),
+        h("label", { class: "btn small", style: { cursor: "pointer" }, title: "Adds files to this run. Changes typed below are reset." }, "+ Add more files", more)) : null,
+      d._results ? pasteBox(true) : null),
     crewCard(d),
     d.stops.map((s, si) => h("div", { class: "card stopcard" },
       h("div", { class: "rb" }, h("b", null, `Stop ${si + 1}`),

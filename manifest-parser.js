@@ -664,7 +664,7 @@ export function combine(input) {
   const dates = [...new Set(manifests.map(r => r.date).filter(Boolean))];
   if (dates.length > 1) warnings.push(`The manifests have different departure dates (${dates.join(", ")}).`);
   const dated = manifests.find(r => r.date) || invoices.find(r => r.date);
-  // Apex sales invoices (NEA18687.pdf): each one is checked line by line against its order's WTI boxes
+  // Apex sales invoices (NEA12345.pdf): each one is checked line by line against its order's WTI boxes
   const crew = mergeCrew(results.flatMap(r => r.transporters || []));
   for (const inv of sales) {
     const lab = `Invoice ${inv.invoiceNo || inv.fileName}`, dig = mkey(inv.invoiceNo);
@@ -678,8 +678,9 @@ export function combine(input) {
     if (!c.fromWti) c.notes.unshift("No WTI for this order: checked against the manifest (1 package = 1 case).");
     if (inv.shipToLicense && s.license && inv.shipToLicense !== String(s.license).toUpperCase()) c.notes.push(`Ships to ${inv.shipToLicense} on the invoice, ${s.license} on the manifest.`);
     if (inv.delivery && dated && dated.date && inv.delivery !== dated.date) c.notes.push(`Delivery ${inv.delivery} on the invoice, ${dated.date} on the manifest.`);
-    const last = String(inv.driver || "").trim().split(/\s+/).pop().toLowerCase().slice(0, 4);
-    if (last && crew.length && !crew.some(t => String(t.name || "").toLowerCase().split(/\s+/).some(w => w.slice(0, 4) === last))) c.notes.push(`Driver ${inv.driver} on the invoice isn't on the manifest.`);
+    const onManifest = who => { const l = String(who || "").trim().split(/\s+/).pop().toLowerCase().slice(0, 4); return !l || !crew.length || crew.some(t => String(t.name || "").toLowerCase().split(/\s+/).some(w => w.slice(0, 4) === l)); };
+    if (!onManifest(inv.driver)) c.notes.push(`Driver ${inv.driver} on the invoice isn't on the manifest.`);
+    if (!onManifest(inv.agent)) c.notes.push(`Second agent ${inv.agent} on the invoice isn't on the manifest (${crew.map(t => t.name).join(" & ")}).`);
     const vh = String((manifests.find(r => r.vehicle) || {}).vehicle || "").toLowerCase();
     if (inv.shipping && vh && !inv.shipping.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).every(w => vh.includes(w))) c.notes.push(`Truck ${inv.shipping} on the invoice; the manifest has ${vh}.`);
     (s.salesChecks = s.salesChecks || []).push(c);

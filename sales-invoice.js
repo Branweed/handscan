@@ -1,5 +1,5 @@
 /*
- * sales-invoice.js: reads an Apex sales invoice (e.g. NEA18687.pdf) and checks it against the WTI / manifest of the same order.
+ * sales-invoice.js: reads an Apex sales invoice (e.g. NEA12345.pdf) and checks it against the WTI / manifest of the same order.
  *
  *   isSalesInvoice(text)            → true for an Apex invoice ("INVOICE #", "SHIP TO", "Units total")
  *   parseSalesInvoice(text, name)   → { kind: "sales", invoiceNo, delivery, shipping, driver, shipToLicense, lines, totalUnits, totalCases }
@@ -58,6 +58,7 @@ export function parseSalesInvoice(text, name = "") {
   const delivery = isoDate((t.match(/Delivery:\s*([A-Za-z]{3,9}\.?\s+\d{1,2},?\s*\d{4})/i) || [])[1]);
   const invDate = isoDate((t.match(/\bDATE\s+([A-Za-z]{3,9}\.?\s+\d{1,2},?\s*\d{4})/) || [])[1]);
   const shipping = ((t.match(/Shipping:\s*(.+?)\s+Delivery:/i) || [])[1] || "").trim();
+  const agent = ((t.match(/Second Agent:\s*([A-Za-z][A-Za-z .'-]{1,40}?)\s*$/im) || [])[1] || "").trim().replace(/^TBD$/i, "");
   const driver = ((t.match(/Driver:\s*([A-Za-z][A-Za-z .'-]{1,40}?)(?:\s+Second\b|\s*$)/im) || [])[1] || "").trim();
   const shipAt = t.search(/SHIP\s*TO/i), lic = [...t.matchAll(LIC_RE)];
   const originLicense = (lic.find(m => m.index < shipAt) || [])[0] || "";
@@ -65,11 +66,16 @@ export function parseSalesInvoice(text, name = "") {
   const totalUnits = num((t.match(/Total\s+Units\s+([\d,]+)/i) || [])[1]);
   const totalCases = num((t.match(/Total\s+Cases\s+([\d,]+)/i) || [])[1]);
   // product lines: from one numbered row to the next; stop at the totals/payment block
-  const lines = []; let cur = null;
+  const lines = []; let cur = null, seenHead = false;
   for (const r of rows) {   // a line number may be skipped or misread, so the next one can be up to 3 ahead
-    if (/^(Download All Media|Make Checks Payable|Total Units|SIGNATURES|TERMS)/i.test(r)) { cur = null; continue; }
+    if (/^(Download (All )?Media|Make Checks Payable|Total Units|SIGNATURES|TERMS)/i.test(r)) { cur = null; continue; }
     if (/^Page \d+ of \d+$/i.test(r)) continue;
-    const m = r.match(START_RE), last = lines.length ? lines[lines.length - 1].n : 0;
+    const last = lines.length ? lines[lines.length - 1].n : 0;
+    // copied from the Apex invoice page: the line number sits alone on its row, the brand on the next
+    if (seenHead && /^\d{1,3}$/.test(r) && +r === last + 1) { cur = { n: +r, brand: "", rows: [r] }; lines.push(cur); continue; }
+    if (cur && !cur.brand && cur.rows.length === 1) cur.brand = r;
+    if (/^#\s+Name\b/i.test(r)) seenHead = true;
+    const m = r.match(START_RE);
     // "11 Double Baked Sku: …" can read as "1 Double…": a row that plainly starts a line (Sku + cases) takes the next number
     if (m && !(+m[1] > last && +m[1] <= last + 3) && /S[kc]u[:;]/i.test(r) && /\$[\d,]+\.\d\d\s+\d+\s+Cases?\b/i.test(r)) m[1] = String(last + 1);
     if (m && +m[1] > last && +m[1] <= last + 3) { cur = { n: +m[1], brand: m[2].replace(/\s+Sku.*$/i, ""), rows: [r] }; lines.push(cur); continue; }
@@ -89,7 +95,7 @@ export function parseSalesInvoice(text, name = "") {
   }
   if (!lines.length) warnings.push("No product lines were found on this invoice.");
   if (lines.some(L => !L.cases)) warnings.push(`Couldn't read the case count on line ${lines.filter(L => !L.cases).map(L => L.n).join(", ")}.`);
-  return { kind: "sales", rawText: t, fileName: name, invoiceNo, invDate, delivery, shipping, driver, originLicense, shipToLicense, totalUnits, totalCases, lines, warnings, stops: [], manifestNo: "" };
+  return { kind: "sales", rawText: t.split(/Make Checks Payable|ACH\/WIRE|Account Number/i)[0], fileName: name, invoiceNo, invDate, delivery, shipping, driver, agent, originLicense, shipToLicense, totalUnits, totalCases, lines, warnings, stops: [], manifestNo: "" };
 }
 
 /* ======================= check against the WTI (or manifest) ======================= */
