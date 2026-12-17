@@ -598,16 +598,20 @@ export function combine(input) {
     if (inv.origin && inv.origin.license && set.originLicense && inv.origin.license !== set.originLicense)
       warnings.push(`⚠ ${label(inv)} says it ships from ${inv.origin.name}, but manifest ${inv.manifestNo} ships from ${set.origin}.`);
     set.invoiceNo = inv.invoiceNo || set.invoiceNo;
+    set.wtiCheck = { wti: inv.invoiceNo || "", onWti: 0, notOnManifest: 0, notOnWti: 0, originOk: !(inv.origin && inv.origin.license && set.originLicense && inv.origin.license !== set.originLicense) };
     const byTag = new Map(target.flatMap(s => s.packages.map(p => [p.tag, p])));
     const invPkgs = inv.stops.flatMap(s => s.packages), invTags = new Set(invPkgs.map(p => p.tag));
     for (const ip of invPkgs) {
       const p = byTag.get(ip.tag);
-      if (!p) { warnings.push(`⚠ ${label(inv)} lists ${ip.tag} (${ip.item || "no name"}) but manifest ${inv.manifestNo} doesn't.`); continue; }
+      set.wtiCheck.onWti++;
+      if (!p) { set.wtiCheck.notOnManifest++; warnings.push(`⚠ ${label(inv)} lists ${ip.tag} (${ip.item || "no name"}) but manifest ${inv.manifestNo} doesn't.`); continue; }
       // p.check is the WTI result for this package, shown in the review list (not saved with the run)
-      const chk = { level: "ok", notes: [], wtiQty: [ip.qty, ip.uom].filter(Boolean).join(" "), wti: inv.invoiceNo || "" };
+      // f: what was compared for this package (ok / diff / "" = nothing to compare), for the review's "What was checked" list
+      const chk = { level: "ok", notes: [], wtiQty: [ip.qty, ip.uom].filter(Boolean).join(" "), wti: inv.invoiceNo || "", f: { batch: "", mg: "", qty: "" } };
       if (ip.box) p.box = ip.box;
       if (!p.item && ip.item) p.item = ip.item;
       const name = p.item || ip.item || "no name";
+      if (ip.batch && p.batch) chk.f.batch = sameBatch(p.batch, ip.batch) ? "ok" : "diff";
       if (!p.batch && ip.batch) p.batch = ip.batch;
       else if (ip.batch && p.batch && !sameBatch(p.batch, ip.batch)) {
         warnings.push(`${ip.tag} (${name}): batch is ${p.batch} on the manifest but ${ip.batch} on the WTI.`);
@@ -616,6 +620,8 @@ export function combine(input) {
       // strength in the names: "…Lavender Limoncello Gummies 150mg" on the WTI vs "Gummy - 100mg (20Pk) - …" on the manifest
       const mg = t => new Set([...String(t || "").matchAll(/(\d+)\s?mg\b/gi)].map(x => +x[1]).filter(x => x >= 10));
       const wm = mg(ip.item), mm = mg(p.item);
+      if (wm.size && mm.size) chk.f.mg = [...wm].some(x => mm.has(x)) ? "ok" : "diff";
+      if (ip.qty && p.qty) chk.f.qty = qtyMatches(p, ip) ? "ok" : "diff";
       if (wm.size && mm.size && ![...wm].some(x => mm.has(x))) {
         warnings.push(`${ip.tag} (${name}): ${[...mm].join("/")}mg on the manifest but ${[...wm].join("/")}mg on the WTI (${ip.item}).`);
         if (chk.level === "ok") chk.level = "warn"; chk.notes.push(`WTI says ${[...wm].join("/")}mg`);
@@ -628,7 +634,7 @@ export function combine(input) {
     }
     for (const [t, p] of byTag) if (mkey(p.manifestNo) === mkey(inv.manifestNo) && !invTags.has(t)) {
       warnings.push(`⚠ Manifest ${inv.manifestNo}: ${t} (${p.item || "no name"}) isn't on ${label(inv)}.`);
-      p.check = { level: "bad", notes: ["Not on the WTI"] };
+      p.check = { level: "bad", notes: ["Not on the WTI"] }; set.wtiCheck.notOnWti++;
     }
   }
   // the same tag on two manifests (or the same manifest uploaded twice)
@@ -668,21 +674,26 @@ export function combine(input) {
   const crew = mergeCrew(results.flatMap(r => r.transporters || []));
   for (const inv of sales) {
     const lab = `Invoice ${inv.invoiceNo || inv.fileName}`, dig = mkey(inv.invoiceNo);
-    inv.warnings.forEach(w => warnings.push(`${lab}: ${w}`));
     const s = merged.find(x => x.sets.some(y => dig && mkey(y.invoiceNo) === dig)) || merged.find(x => inv.shipToLicense && String(x.license || "").toUpperCase() === inv.shipToLicense);
+    if (!s && inv.saved) continue;
+    inv.warnings.forEach(w => warnings.push(`${lab}: ${w}`));   // a saved invoice for another run: not this one's business
     if (!s) { warnings.push(`⚠ ${lab}${inv.shipToLicense ? ` (${inv.shipToLicense})` : ""}: no manifest or WTI for this order in these files, so it wasn't checked.`); continue; }
     const set = s.sets.find(y => dig && mkey(y.invoiceNo) === dig) || s.sets.find(y => inv.originLicense && y.originLicense === inv.originLicense);
     const pk = set ? s.packages.filter(p => mkey(p.manifestNo) === mkey(set.manifestNo)) : s.packages;
     const c = SI.checkSales(inv, pk);
-    c.fileName = inv.fileName; c.fromWti = !!(set && set.invoiceNo);
+    c.fileName = inv.fileName; c.fromWti = !!(set && set.invoiceNo); c.ocr = !!inv.ocr;
     if (!c.fromWti) c.notes.unshift("No WTI for this order: checked against the manifest (1 package = 1 case).");
-    if (inv.shipToLicense && s.license && inv.shipToLicense !== String(s.license).toUpperCase()) c.notes.push(`Ships to ${inv.shipToLicense} on the invoice, ${s.license} on the manifest.`);
-    if (inv.delivery && dated && dated.date && inv.delivery !== dated.date) c.notes.push(`Delivery ${inv.delivery} on the invoice, ${dated.date} on the manifest.`);
+    // header: every comparison made, passed or not (c.header), and the failures as notes
+    c.header = [];
+    const us = d => { const m = String(d || "").match(/^(\d{4})-(\d\d)-(\d\d)$/); return m ? `${+m[2]}/${+m[3]}/${m[1]}` : d; };
+    const hdr = (what, ok, okText, badText) => { c.header.push({ what, ok, text: ok ? okText : badText }); if (!ok) c.notes.push(badText); };
+    if (inv.shipToLicense && s.license) hdr("Ship-to license", inv.shipToLicense === String(s.license).toUpperCase(), `${inv.shipToLicense} on both`, `Ships to ${inv.shipToLicense} on the invoice, ${s.license} on the manifest.`);
+    if (inv.delivery && dated && dated.date) hdr("Delivery date", inv.delivery === dated.date, `${us(inv.delivery)} on both`, `Delivery ${us(inv.delivery)} on the invoice, ${us(dated.date)} on the manifest.`);
     const onManifest = who => { const l = String(who || "").trim().split(/\s+/).pop().toLowerCase().slice(0, 4); return !l || !crew.length || crew.some(t => String(t.name || "").toLowerCase().split(/\s+/).some(w => w.slice(0, 4) === l)); };
-    if (!onManifest(inv.driver)) c.notes.push(`Driver ${inv.driver} on the invoice isn't on the manifest.`);
-    if (!onManifest(inv.agent)) c.notes.push(`Second agent ${inv.agent} on the invoice isn't on the manifest (${crew.map(t => t.name).join(" & ")}).`);
+    if (inv.driver && crew.length) hdr("Driver", onManifest(inv.driver), `${inv.driver} is on the manifest`, `Driver ${inv.driver} on the invoice isn't on the manifest.`);
+    if (inv.agent && crew.length) hdr("Second agent", onManifest(inv.agent), `${inv.agent} is on the manifest`, `Second agent ${inv.agent} on the invoice isn't on the manifest (${crew.map(t => t.name).join(" & ")}).`);
     const vh = String((manifests.find(r => r.vehicle) || {}).vehicle || "").toLowerCase();
-    if (inv.shipping && vh && !inv.shipping.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).every(w => vh.includes(w))) c.notes.push(`Truck ${inv.shipping} on the invoice; the manifest has ${vh}.`);
+    if (inv.shipping && vh) hdr("Truck", inv.shipping.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).every(w => vh.includes(w)), `${inv.shipping} matches the manifest's vehicle`, `Truck ${inv.shipping} on the invoice; the manifest has ${vh}.`);
     (s.salesChecks = s.salesChecks || []).push(c);
     const bad = c.rows.filter(r => r.level !== "ok");
     for (const r of bad) warnings.push(`${r.level === "bad" ? "⚠ " : ""}${lab} line ${r.n} (${r.group ? r.group.item : r.line.brand}): ${r.notes.join("; ")}.`);

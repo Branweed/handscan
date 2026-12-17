@@ -60,6 +60,8 @@ export function parseSalesInvoice(text, name = "") {
   const shipping = ((t.match(/Shipping:\s*(.+?)\s+Delivery:/i) || [])[1] || "").trim();
   const agent = ((t.match(/Second Agent:\s*([A-Za-z][A-Za-z .'-]{1,40}?)\s*$/im) || [])[1] || "").trim().replace(/^TBD$/i, "");
   const driver = ((t.match(/Driver:\s*([A-Za-z][A-Za-z .'-]{1,40}?)(?:\s+Second\b|\s*$)/im) || [])[1] || "").trim();
+  // store name: the line under "Ship TO" (copied page); a picture read puts contact columns on the same line, so only take it when it's alone
+  const shipTo = ((t.match(/SHIP\s*TO\s*\n\s*([^\n]{2,60})\n/i) || [])[1] || "").trim();
   const shipAt = t.search(/SHIP\s*TO/i), lic = [...t.matchAll(LIC_RE)];
   const originLicense = (lic.find(m => m.index < shipAt) || [])[0] || "";
   const shipToLicense = (lic.find(m => m.index > shipAt && m[0] !== originLicense) || [])[0] || "";
@@ -95,7 +97,7 @@ export function parseSalesInvoice(text, name = "") {
   }
   if (!lines.length) warnings.push("No product lines were found on this invoice.");
   if (lines.some(L => !L.cases)) warnings.push(`Couldn't read the case count on line ${lines.filter(L => !L.cases).map(L => L.n).join(", ")}.`);
-  return { kind: "sales", rawText: t.split(/Make Checks Payable|ACH\/WIRE|Account Number/i)[0], fileName: name, invoiceNo, invDate, delivery, shipping, driver, agent, originLicense, shipToLicense, totalUnits, totalCases, lines, warnings, stops: [], manifestNo: "" };
+  return { kind: "sales", rawText: t.split(/Make Checks Payable|ACH\/WIRE|Account Number/i)[0], fileName: name, invoiceNo, invDate, delivery, shipping, driver, agent, shipTo, originLicense, shipToLicense, totalUnits, totalCases, lines, warnings, stops: [], manifestNo: "" };
 }
 
 /* ======================= check against the WTI (or manifest) ======================= */
@@ -157,7 +159,8 @@ export function checkSales(inv, packages) {
     const mg = t => new Set([...String(t || "").matchAll(/(\d+)mg\b/gi)].map(x => +x[1]).filter(x => x >= 10));
     const im = mg(L.text), gm = mg(g.item);
     if (im.size && gm.size && ![...gm].some(x => im.has(x))) { if (level === "ok") level = "warn"; notes.push(`${[...im].join("/")}mg on the invoice, ${[...gm].join("/")}mg in the manifest's item name`); }
-    return { n: L.n, line: L, group: g, level, notes };
+    const batch = !L.batch ? "unread" : fold(L.batch) === fold(g.batch) ? "ok" : notes.some(n => /^batch /.test(n)) ? "diff" : batchSim(L.batch, g.batch) >= 0.8 ? "ok" : "unread";
+    return { n: L.n, line: L, group: g, level, notes, batch, casesOk: !L.cases || g.boxes.length === L.cases, unitsOk };
   });
   const extra = groups.filter((g, j) => !gj.has(j));
   const boxes = groups.reduce((n, g) => n + g.boxes.length, 0), units = groups.reduce((n, g) => n + g.qty, 0);

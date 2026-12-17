@@ -19,6 +19,15 @@ Repo is public: no passwords, driver names or employee IDs here.
 - Load check at the dock (Done loading; office sees X of Y loaded). Delivery scans: Match / Wrong stop / Not on manifest / Already scanned. Offline scanning, syncs later, CSV export.
 - Office → Trucks & phones: Drivers (add/remove/add back; new names on an uploaded manifest are added as soon as the files are read, and the review page says who), Trucks (add/edit/remove, removed copies in `trucks/_removed`), Office admins (add/remove/change password).
 
+## v65 (Dec 17): "What was checked" + truck default fix
+- Review: each stop opens with "What was checked" (✓/⚠/✗ for every comparison, passes included). Manifest ↔ WTI: tags both ways, quantities, batches, mg strength, box numbers, ships-from (`set.wtiCheck`, per-package `check.f`). Invoice ↔ WTI: lines found, cases = boxes, units, batches (match / differ / unreadable on a picture), mg, and header (ship-to license, delivery date, driver, second agent, truck) from `c.header`.
+- Truck default bug: a plate saved on the wrong truck (W99's plate on BW) made every W99 manifest default to BW. Now the manifest's vehicle name (White 99 → W99) wins when that truck exists; the plate is only a fallback. The truck field says why it was picked and warns when the plate is saved on another truck; sending moves the plate (`store.removePlate`).
+
+## v64 (Dec 16): saved invoices
+- The paste box is now "📋 Apex invoices" (upload page and review): paste one or several invoices (split at each "INVOICE #"), Save. They're saved in this browser (`localStorage` "hs-saved-invoices": invoice #, ship-to name/license, line/case counts, text without payment details), shown as chips with ✕, kept up to 2 weeks.
+- Every upload re-reads all saved invoices (`saved: true`); combine checks the ones matching a stop and silently skips the rest. In the review, chips used by this run show ✓. Sending the run removes the invoices it checked.
+- Apex "download PDF" of an invoice is also picture-only (and OCR batches are unreliable), so paste is the main route; picture PDFs still work as a fallback.
+
 ## v63 (Dec 16): paste the Apex invoice (best source)
 - Ctrl+P "Save as PDF" in Apex only captures the screen, but Ctrl+A / Ctrl+C on the invoice page copies everything as text. Upload page: "📋 Paste an Apex invoice" box (kept and read with the files); review: same box with "Check this invoice". A newer copy of the same invoice # replaces the older one (paste beats picture).
 - `parseSalesInvoice` also reads the copied layout (line number alone on its row after the "# Name Details…" header, brand on the next row): exact batches. Payment/bank details are cut from the kept text.

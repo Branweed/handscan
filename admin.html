@@ -59,7 +59,9 @@
 .stopcard>.grid2{margin:10px 0}
 .warnlist{margin:8px 0 0;padding-left:20px;color:var(--warn);font-size:14px}
 .oklist{margin:8px 0 0;color:var(--ok);font-size:14px;font-weight:700}
+.invlist{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}.invlist .linkbtn{border:0;background:none;cursor:pointer;padding:0 0 0 4px;color:inherit}
 .pastewrap{margin:10px 0 0;font-size:14px}.pastewrap>summary{cursor:pointer;font-weight:600}.pastebox{width:100%;margin-top:6px;font:13px/1.4 ui-monospace,monospace;box-sizing:border-box}
+.checked{border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin:0 0 10px;font-size:13.5px}.checked>summary{cursor:pointer}.ckh{font-weight:700;margin:8px 0 2px}.cklist{list-style:none;margin:0;padding:0}.ck{display:flex;gap:6px;align-items:baseline;padding:1px 0}.ck .ic{width:14px;font-weight:800}.ck.ok .ic{color:var(--ok)}.ck.warn .ic,.ck.warn b{color:var(--warn)}.ck.bad .ic,.ck.bad b{color:var(--bad)}.ck b{min-width:110px}
 .salesbox{border:1px solid var(--line);border-left:4px solid var(--bad);border-radius:10px;padding:8px 10px;margin:0 0 10px;font-size:14px}.salesbox.good{border-left-color:var(--ok)}
 .salestbl{width:100%;border-collapse:collapse;margin-top:8px;font-size:13px}.salestbl th,.salestbl td{text-align:left;padding:3px 6px;border-top:1px solid var(--line);vertical-align:top}.salestbl tr.bad td{color:var(--bad)}.salestbl tr.warn td{color:var(--warn)}
 pre.raw{white-space:pre-wrap;font-size:12px;max-height:340px;overflow:auto;background:var(--field);border-radius:10px;padding:10px}
@@ -167,7 +169,7 @@ function uploadView() {
   return h("div", { class: "card" },
     h("h2", { class: "title", style: { marginTop: 0 } }, "Upload a run"),
     drop,
-    pasteBox(false),
+    invoiceBox(false),
     h("div", { class: "btns", style: { marginTop: "12px" } },
       h("button", { onclick: () => { A.draft = blankDraft(); render(); } }, "Start a blank run instead")),
     h("p", { class: "meta" }, "Each Metrc manifest becomes a stop. WTIs are matched to their manifest by manifest number: they add box numbers and are checked tag by tag. An Apex invoice (e.g. NEA12345.pdf) is checked line by line against its WTI: product, batch, cases = boxes, units. Picture-only invoices are read like a photo, a few seconds a page. You'll review everything and pick the truck before anything is sent."));
@@ -179,35 +181,63 @@ function blankDraft() {
 const blankPkg = () => ({ box: "", tag: "", item: "", qty: "", uom: "", batch: "" });
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 
-// Apex invoice copied from its web page (Ctrl+A, Ctrl+C on the invoice, then paste): exact, instant, no picture reading.
-// Before the files: kept and read together with them. In the review: added to the run right away.
-const pastedFile = t => new File([t], "Pasted Apex invoice.txt", { type: "text/plain" });
-function pasteBox(add) {
-  const ta = h("textarea", { class: "pastebox", rows: 4, placeholder: "Optional: open the invoice in Apex, press Ctrl+A then Ctrl+C, and paste here (Ctrl+V). Paste one invoice at a time.",
-    oninput: e => { A.pasteInv = e.target.value; ok.disabled = !isInv(e.target.value); hint.textContent = hintFor(e.target.value); } });
-  ta.value = A.pasteInv || "";
-  const isInv = t => /INVOICE\s*#/i.test(t) && /Units\s+total/i.test(t);
-  const hintFor = t => !t.trim() ? "" : isInv(t) ? `✓ Invoice ${((t.match(/INVOICE\s*#\s*([A-Z]{0,4}\d{4,7})/i) || [])[1] || "")} ready${add ? "" : " — it's checked when you choose the files above"}.` : "That doesn't look like an Apex invoice (no \"INVOICE #\" or \"Units total\"). Copy the whole invoice page.";
-  const hint = h("div", { class: "meta" }, hintFor(A.pasteInv || ""));
-  const ok = h("button", { class: "small", disabled: !isInv(A.pasteInv || ""), onclick: () => {
-    const t = A.pasteInv; A.pasteInv = "";
-    if (add) readFiles([pastedFile(t)], true); else { A.pendingPaste = [...(A.pendingPaste || []), t]; render(); } } }, add ? "Check this invoice" : "Keep it with the files");
-  return h("details", { class: "pastewrap", open: !!(A.pasteInv || (A.pendingPaste || []).length) },
-    h("summary", null, "📋 Paste an Apex invoice", (A.pendingPaste || []).length && !add ? h("span", { class: "chip ok", style: { marginLeft: "6px" } }, `${A.pendingPaste.length} kept`) : null),
-    ta, h("div", { class: "rb", style: { marginTop: "6px" } }, hint, ok));
+// Apex invoices copied from their web page (Ctrl+A, Ctrl+C on the invoice, then paste): exact, instant, no picture reading.
+// Pasted invoices are SAVED on this computer (one or several at a time) until the run they belong to is sent;
+// every upload checks the saved ones that match its stores. Payment/bank details are never kept.
+const INV_KEY = "hs-saved-invoices";
+const savedInvs = () => { try { return JSON.parse(localStorage.getItem(INV_KEY) || "[]"); } catch { return []; } };
+const putInvs = a => { try { localStorage.setItem(INV_KEY, JSON.stringify(a)); } catch { alert("Couldn't save the invoices in this browser."); } };
+// one paste can hold several invoices: each starts at its "INVOICE #"
+function splitInvoices(t) {
+  const at = [...String(t || "").matchAll(/INVOICE\s*#\s*[A-Z]{0,4}\s?\d{4,7}/gi)].map(m => m.index);
+  return at.map((a, k) => t.slice(a, at[k + 1])).filter(c => /Units\s+total/i.test(c));
+}
+const savedFile = x => new File([x.text], `Saved invoice ${x.invoiceNo}.txt`, { type: "text/plain" });
+async function saveInvoices(t) {
+  const SI = await import("./sales-invoice.js"), have = savedInvs(), added = [];
+  for (const c of splitInvoices(t)) {
+    const r = SI.parseSalesInvoice(c, "pasted");
+    if (!r.invoiceNo || !r.lines.length) continue;
+    const x = { invoiceNo: r.invoiceNo, store: r.shipTo || r.shipToLicense || "", license: r.shipToLicense || "", delivery: r.delivery || "",
+      lines: r.lines.length, cases: r.totalCases || r.lines.reduce((n, L) => n + L.cases, 0), text: r.rawText, savedAt: Date.now() };
+    const k = have.findIndex(y => y.invoiceNo === x.invoiceNo); if (k >= 0) have.splice(k, 1);   // the newest copy wins
+    have.push(x); added.push(x.invoiceNo);
+  }
+  putInvs(have.filter(x => Date.now() - x.savedAt < 14 * 864e5));   // forget ones older than 2 weeks
+  return added;
+}
+function invoiceBox(inReview) {
+  const list = savedInvs(), st = A.invBox || (A.invBox = { text: "", msg: "" });
+  const found = t => splitInvoices(t).map(c => (c.match(/INVOICE\s*#\s*([A-Z]{0,4}\s?\d{4,7})/i) || [])[1]).filter(Boolean);
+  const hint = h("div", { class: "meta" }, st.msg || "");
+  const ok = h("button", { class: "small primary", disabled: !found(st.text).length, onclick: async () => {
+    const added = await saveInvoices(st.text); st.text = ""; st.msg = added.length ? `✓ Saved ${added.join(", ")}.` : "Nothing saved.";
+    if (inReview && added.length) await readFiles([], true); else render(); } }, "Save");
+  const ta = h("textarea", { class: "pastebox", rows: 3, placeholder: "In Apex, open an invoice, press Ctrl+A then Ctrl+C, and paste here (Ctrl+V). Paste one, Save, then the next — or paste several in a row and Save once.",
+    oninput: e => { st.text = e.target.value; const f = found(st.text); ok.disabled = !f.length; ok.textContent = f.length > 1 ? `Save ${f.length} invoices` : "Save";
+      hint.textContent = !st.text.trim() ? "" : f.length ? `Found ${f.join(", ")}.` : "That doesn't look like an Apex invoice (no \"INVOICE #\" or \"Units total\"). Copy the whole invoice page."; } });
+  ta.value = st.text;
+  const used = new Set(inReview && A.draft ? (A.draft.stops || []).flatMap(s => (s.salesChecks || []).map(c => c.invoiceNo)) : []);
+  return h("details", { class: "pastewrap", open: !!(st.text || list.length || st.msg) },
+    h("summary", null, "📋 Apex invoices", list.length ? h("span", { class: "chip ok", style: { marginLeft: "6px" } }, `${list.length} saved`) : null),
+    list.length ? h("div", { class: "invlist" }, list.map(x => h("span", { class: "chip" + (used.has(x.invoiceNo) ? " ok" : ""), title: used.has(x.invoiceNo) ? "Checked in this run" : "Saved: checked when its manifest and WTI are uploaded" },
+      `${used.has(x.invoiceNo) ? "✓ " : ""}${x.invoiceNo} · ${x.store || "?"} · ${x.lines} lines · ${x.cases} cases`,
+      h("button", { class: "linkbtn", title: "Remove", onclick: async () => { putInvs(savedInvs().filter(y => y.invoiceNo !== x.invoiceNo)); if (inReview) await readFiles([], true); else render(); } }, " ✕")))) : null,
+    ta, h("div", { class: "rb", style: { marginTop: "6px" } }, hint, ok),
+    h("div", { class: "meta" }, inReview ? "Saved invoices for the stores in this run are checked right away." : "Saved invoices are checked when you upload their manifests and WTIs, and cleared once their run is sent."));
 }
 
 // add = true: more files for the run being checked (e.g. the Lakeville set after the Fall River one)
 async function readFiles(list, add = false) {
-  const files = [...(list || [])]; if (!files.length) return;
-  // pasted invoices kept on the upload page come along with the first files
-  if (!add && (A.pendingPaste || []).length) { files.push(...A.pendingPaste.map(pastedFile)); A.pendingPaste = []; }
-  if (!add && A.pasteInv && /INVOICE\s*#/i.test(A.pasteInv)) { files.push(pastedFile(A.pasteInv)); A.pasteInv = ""; }
+  const files = [...(list || [])];
   const prev = add && A.draft && A.draft._results ? A.draft : null;
-  A.busy = `Reading ${plural(files.length, "file")}…`; render();
+  if (!files.length && !prev) return;
+  const saved = savedInvs();
+  A.busy = files.length ? `Reading ${plural(files.length, "file")}…` : "Checking the saved invoices…"; render();
   try {
     const P = await import("./manifest-parser.js");
-    const results = prev ? [...prev._results] : [];
+    const results = (prev ? [...prev._results] : []).filter(r => !r.saved);   // saved invoices are re-read every time (the list may have changed)
+    for (const x of saved) { const r = await P.parseManifestFile(savedFile(x)); if (r.kind === "sales") results.push({ ...r, saved: true }); }
     for (const f of files) {
       const r = await P.parseManifestFile(f, t => { A.busy = t; render(); });
       if (results.some(x => x.fileName === r.fileName && x.manifestNo === r.manifestNo && x.invoiceNo === r.invoiceNo)) continue;   // same file twice
@@ -217,11 +247,13 @@ async function readFiles(list, add = false) {
     const run = P.combine(results);
     const vi = vehicleInfo(run.vehicle);
     const known = vi.plate && A.trucksDb.find(t => (t.plates || []).includes(vi.plate));
+    const byName = vi.code && A.trucksDb.find(t => t.code === vi.code);
     A.draft = { ...run, _results: results, date: run.date || today(),
-      truck: known ? known.code : vi.code, plate: vi.plate, nickname: vi.nickname,
+      truck: byName ? byName.code : known ? known.code : vi.code, plate: vi.plate, nickname: vi.nickname,
+      truckWhy: byName ? `from the manifest's vehicle (${vi.nickname})` : known ? `from plate ${vi.plate}` : vi.code ? `from the manifest's vehicle (${vi.nickname})` : "",
       crew: mergeCrew(run.transporters).map(t => ({ ...t, include: true })) };
     if (prev) {   // keep what was already chosen
-      A.draft.date = prev.date || A.draft.date; A.draft.truck = prev.truck || A.draft.truck;
+      A.draft.date = prev.date || A.draft.date; A.draft.truck = prev.truck || A.draft.truck; A.draft.truckWhy = prev.truckWhy || A.draft.truckWhy;
       for (const c of A.draft.crew) { const o = (prev.crew || []).find(x => (x.employeeId || x.name) === (c.employeeId || c.name)); if (o) c.include = o.include; }
     }
     if (!run.stops.length) A.draft.stops = blankDraft().stops;
@@ -273,7 +305,7 @@ function applyPlan(d) {
   const rank = s => { const r = hit.get(s.id); return r ? [r.truck === truck ? 0 : 1, typeof r.order === "number" ? r.order : 999] : [2, 0]; };
   d.stops = d.stops.map((s, i) => ({ s, i, k: rank(s) })).sort((a, b) => a.k[0] - b.k[0] || a.k[1] - b.k[1] || a.i - b.i).map(x => x.s);
   const fromManifest = String(d.truck || "").trim().toUpperCase();
-  if (truck && !fromManifest) d.truck = truck;
+  if (truck && !fromManifest) { d.truck = truck; d.truckWhy = "from the Route Board plan"; }
   const used = new Set(rs.map(r => r.id));
   d.plan = { truck, day, matched: hit.size, of: d.stops.length, hits: Object.fromEntries([...hit].map(([k, r]) => [k, r.id])),
     sent: rs.filter(r => r.sentRunId && A.manifests.some(m => m.id === r.sentRunId)).map(r => `${r.name || "a stop"} (${r.sentTruck || "a truck"})`),
@@ -298,6 +330,44 @@ function planNote(d) {
       p.missing.length ? h("li", null, `Planned for ${p.truck} but not in these files: ${p.missing.join(", ")}`) : null));
 }
 
+// "What was checked": every comparison made for this stop, passed or not (✓ / ⚠ / ✗), so it's clear nothing was skipped.
+const ckRow = (lvl, what, text) => h("li", { class: "ck " + lvl }, h("span", { class: "ic" }, lvl === "ok" ? "✓" : lvl === "warn" ? "⚠" : "✗"), h("b", null, what), " ", h("span", null, text));
+const tally = (pk, k) => { const c = { ok: 0, diff: 0 }; pk.forEach(p => { const v = p.check && p.check.f && p.check.f[k]; if (v) c[v]++; }); return c; };
+function checkedView(s) {
+  const blocks = [];
+  for (const set of s.sets || []) {
+    const w = set.wtiCheck; if (!w) continue;
+    const mine = s.packages.filter(p => String(p.manifestNo || "") === String(set.manifestNo || ""));
+    const pk = mine.filter(p => p.check && p.check.wti === w.wti), rows = [];
+    rows.push(ckRow(!w.notOnManifest && !w.notOnWti ? "ok" : "bad", "Tags", `${mine.length} on the manifest, ${w.onWti} on the WTI${w.notOnWti ? ` · ${w.notOnWti} missing from the WTI` : ""}${w.notOnManifest ? ` · ${w.notOnManifest} not on the manifest` : ""}`));
+    for (const [k, what, lvl] of [["qty", "Quantities", "bad"], ["batch", "Batches", "warn"], ["mg", "Strength (mg)", "warn"]]) {
+      const c = tally(pk, k); if (!c.ok && !c.diff) continue;
+      rows.push(ckRow(c.diff ? lvl : "ok", what, c.diff ? `${c.diff} of ${c.ok + c.diff} ${c.diff > 1 ? "differ" : "differs"}` : `${c.ok} of ${c.ok} match`));
+    }
+    const boxes = pk.map(p => +p.box).filter(Boolean).sort((a, b) => a - b);
+    if (boxes.length) rows.push(ckRow(boxes.length === pk.length ? "ok" : "warn", "Box numbers", `${boxes[0]}–${boxes[boxes.length - 1]}${boxes.length < pk.length ? ` (${pk.length - boxes.length} without one)` : ""}`));
+    rows.push(ckRow(w.originOk ? "ok" : "bad", "Ships from", w.originOk ? `${set.originShort || set.origin || "same"} on both` : "the WTI and manifest disagree"));
+    blocks.push(h("div", null, h("div", { class: "ckh" }, `Manifest ${set.manifestNo || "?"}${set.originShort ? ` (${set.originShort})` : ""} ↔ WTI ${w.wti || "?"}`), h("ul", { class: "cklist" }, rows)));
+  }
+  for (const c of s.salesChecks || []) {
+    const rows = [], found = c.rows.filter(r => r.group);
+    rows.push(ckRow(found.length === c.of && !c.extra.length ? "ok" : "bad", "Lines", `${found.length} of ${c.of} found on the ${c.fromWti ? "WTI" : "manifest"}${c.extra.length ? ` · ${c.extra.length} batch${c.extra.length > 1 ? "es" : ""} on the WTI not on the invoice` : ""}`));
+    const cOk = found.filter(r => r.casesOk).length, uOk = found.filter(r => r.unitsOk).length;
+    rows.push(ckRow(cOk === found.length && c.cases === c.boxes ? "ok" : "bad", "Cases = boxes", `${c.cases} cases / ${c.boxes} boxes${cOk < found.length ? ` · ${found.length - cOk} line${found.length - cOk > 1 ? "s" : ""} off` : ", every line"}`));
+    rows.push(ckRow(uOk === found.length ? "ok" : "bad", "Units", `${c.units} total${uOk < found.length ? ` · ${found.length - uOk} line${found.length - uOk > 1 ? "s" : ""} off` : ", every line"}`));
+    const b = { ok: 0, diff: 0, unread: 0 }; found.forEach(r => b[r.batch || "unread"]++);
+    rows.push(ckRow(b.diff ? "warn" : "ok", "Batches", `${b.ok} match${b.diff ? ` · ${b.diff} ${b.diff > 1 ? "differ" : "differs"}` : ""}${b.unread ? ` · ${b.unread} unreadable on the picture (matched by name)` : ""}`));
+    const mgOff = found.filter(r => r.notes.some(n => /mg on the invoice/.test(n))).length;
+    if (mgOff) rows.push(ckRow("warn", "Strength (mg)", `${mgOff} line${mgOff > 1 ? "s differ" : " differs"} from the manifest's item name`));
+    for (const x of c.header || []) rows.push(ckRow(x.ok ? "ok" : "warn", x.what, x.text));
+    blocks.push(h("div", null, h("div", { class: "ckh" }, `Invoice ${c.invoiceNo || c.fileName} ↔ ${c.fromWti ? "WTI" : "manifest"}${c.ocr ? " (read from a picture)" : ""}`), h("ul", { class: "cklist" }, rows)));
+  }
+  if (!blocks.length) return null;
+  const bad = blocks.reduce((n, b) => n + b.querySelectorAll(".ck.bad, .ck.warn").length, 0);
+  return h("details", { class: "checked", open: true },
+    h("summary", null, h("b", null, "What was checked"), " ", h("span", { class: "chip " + (bad ? "warn" : "ok") }, bad ? `${bad} to look at` : "✓ all match")), blocks);
+}
+
 // Apex invoice vs WTI for one stop: a summary line, problems listed, and every line on request
 function salesView(c) {
   const bad = c.rows.filter(r => r.level !== "ok"), allOk = !bad.length && !c.extra.length && !c.notes.filter(n => !/^No WTI/.test(n)).length;
@@ -308,7 +378,6 @@ function salesView(c) {
         h("span", { class: "chip " + (allOk ? "ok" : "bad") }, allOk ? `✓ ${c.ok} of ${c.of} lines match the WTI` : `${c.of - c.ok + c.extra.length} to look at`),
         h("span", { class: "meta" }, ` · ${c.cases} cases / ${c.boxes} boxes · ${c.units} units`)),
       h("button", { class: "small", onclick: () => { open.has(k) ? open.delete(k) : open.add(k); render(); } }, open.has(k) ? "Hide lines" : "Show lines")),
-    c.notes.length ? h("ul", { class: "warnlist" }, c.notes.map(n => h("li", null, n))) : null,
     bad.length ? h("ul", { class: "warnlist", style: { color: "var(--bad)" } }, bad.map(r => h("li", null, `Line ${r.n} (${r.group ? r.group.item : r.line.brand}): ${r.notes.join("; ")}`))) : null,
     c.extra.length ? h("ul", { class: "warnlist", style: { color: "var(--bad)" } }, c.extra.map(g => h("li", null, `Box ${g.boxes.join(", ")} (${g.item}) is on the WTI but not on the invoice`))) : null,
     open.has(k) ? h("table", { class: "salestbl" },
@@ -358,7 +427,7 @@ function draftView() {
           ? `Only one set found for ${single.map(s => `${s.name} (${s.sets[0].origin})`).join(", ")}. If ${single.length > 1 ? "there are" : "there's"} more for ${single.length > 1 ? "them" : "it"}, add the other manifest and WTI.`
           : "Every manifest for the same customer is combined into one stop."),
         h("label", { class: "btn small", style: { cursor: "pointer" }, title: "Adds files to this run. Changes typed below are reset." }, "+ Add more files", more)) : null,
-      d._results ? pasteBox(true) : null),
+      d._results ? invoiceBox(true) : null),
     crewCard(d),
     d.stops.map((s, si) => h("div", { class: "card stopcard" },
       h("div", { class: "rb" }, h("b", null, `Stop ${si + 1}`),
@@ -379,6 +448,7 @@ function draftView() {
         x.invoiceNo ? null : h("span", { class: "chip warn", style: { marginLeft: "6px" } }, "no WTI")))) : null,
       (() => { const c = s.packages.filter(p => p.check), ok = c.filter(p => p.check.level === "ok").length;
         return c.length ? h("div", { class: "meta", style: { margin: "0 0 6px" } }, h("span", { class: "chip " + (ok === c.length ? "ok" : "warn") }, `${ok} of ${c.length} match the WTI`)) : null; })(),
+      checkedView(s),
       (s.salesChecks || []).map(salesView),
       h("div", { class: "prow head" }, ["From", "Box", "Metrc tag", "Item", "Qty", "Unit", "Batch", "WTI check", ""].map(x => h("div", null, x))),
       s.packages.map((p, pi) => {
@@ -426,7 +496,9 @@ function crewCard(d) {
     h("b", null, d.crew && d.crew.length ? "Truck & crew (from the manifest)" : "Truck"),
     h("div", { class: "grid2", style: { marginTop: "10px" } },
       h("label", { class: "f" }, "Truck", h("input", { "data-k": "d-truck", value: d.truck || "", placeholder: "e.g. W99", list: "trucklist", style: { textTransform: "uppercase" },
-        oninput: e => { d.truck = e.target.value; }, onchange: () => render() }), truckList()),
+        oninput: e => { d.truck = e.target.value; d.truckWhy = "typed"; }, onchange: () => render() }), truckList(),
+        (() => { const t = String(d.truck || "").trim().toUpperCase(), other = d.plate && A.trucksDb.find(x => x.code !== t && (x.plates || []).includes(d.plate));
+          return h("span", { class: "meta" }, [d.truckWhy && d.truckWhy !== "typed" ? d.truckWhy : "", other ? `plate ${d.plate} is saved on ${other.code}; sending moves it to ${t || "this truck"}` : ""].filter(Boolean).join(" · ")); })()),
       d.vehicle ? h("div", { class: "meta", style: { alignSelf: "end" } }, `Vehicle on manifest: ${d.vehicle}`) : null),
     (d.crew || []).map(c => h("div", { class: "pkg" },
       h("input", { type: "checkbox", checked: c.include, style: { width: "22px", minHeight: "22px", marginTop: "3px" }, onchange: e => { c.include = e.target.checked; render(); } }),
@@ -465,9 +537,12 @@ async function saveDraft() {
   A.busy = "Sending…"; render();
   try {
     if (crew.length) addNewNames(crew);
+    if (d.plate) for (const x of A.trucksDb) if (x.code !== truck && (x.plates || []).includes(d.plate)) await A.store.removePlate(x.code, d.plate);
     if (d.plate || d.nickname || crew.length) await A.store.saveTruck(truck, { plate: d.plate, nickname: d.nickname, crew: mergeCrew(crew).map(c => ({ name: c.name, employeeId: c.employeeId || "" })) });
     const id = await A.store.saveManifest(m);
     await markPlanSent(d, stops, id, truck, m.date);
+    const done = new Set((d.stops || []).flatMap(s => (s.salesChecks || []).map(c => c.invoiceNo)));
+    if (done.size) putInvs(savedInvs().filter(x => !done.has(x.invoiceNo)));
     A.draft = null; A.tab = "manifests"; openManifest(id);
   } catch (e) { A.error = friendlyError(e); }
   A.busy = ""; render();

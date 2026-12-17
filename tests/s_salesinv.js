@@ -26,5 +26,5 @@ else{const t=await box.innerText();console.log('BOX',t.replace(/\n/g,' | '));
   if(!/✓ 24 of 24 lines match the WTI/.test(t))console.log('FAIL not 24/24');
   if(!/35 cases \/ 35 boxes · 1190 units/.test(t))console.log('FAIL totals');
   await box.locator('button:has-text("Show lines")').click();const rows=await box.locator('.salestbl tr').count();console.log('TABLE rows',rows);if(rows!==25)console.log('FAIL table rows');
-  await pg.setViewportSize({width:1100,height:900});await box.scrollIntoViewIfNeeded();await pg.screenshot({path:'/tmp/hs-salesinv.png'});}
+  await pg.setViewportSize({width:1100,height:900});await pg.locator('details.checked').first().scrollIntoViewIfNeeded();await pg.screenshot({path:'/tmp/hs-salesinv.png'});}
 console.log(log.length?log.join('\n'):'NO CONSOLE ERRORS');await b.close();})();
